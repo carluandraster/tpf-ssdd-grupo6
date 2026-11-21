@@ -1,0 +1,68 @@
+name: sdtp
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Definir POSTGRES_DB en .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Definir POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      target: development
+    environment:
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      FRONTEND_ORIGIN: http://localhost:3000
+      OVENBIRD_URL: ${OVENBIRD_URL:-https://iotplatform.ovenbirdconsulting.com.ar}
+      OVENBIRD_CLIENT_ID: ${OVENBIRD_CLIENT_ID:-}
+      OVENBIRD_CLIENT_SECRET: ${OVENBIRD_CLIENT_SECRET:-}
+    volumes:
+      - ./backend/src:/app/src
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      target: development
+    environment:
+      PORT: 3000
+      BACKEND_INTERNAL_URL: http://backend:3001
+      NEXT_PUBLIC_OVENBIRD_URL: ${NEXT_PUBLIC_OVENBIRD_URL:-https://iotplatform.ovenbirdconsulting.com.ar}
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./frontend/pages:/app/pages
+      - ./frontend/styles:/app/styles
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
+
+  firmware-tools:
+    profiles: [tools]
+    build:
+      context: ./firmware/tools
+    environment:
+      WOKWI_CLI_TOKEN: ${WOKWI_CLI_TOKEN:-}
+    volumes:
+      - ./firmware:/workspace
+      - platformio_cache:/root/.platformio
+    working_dir: /workspace
+
+volumes:
+  postgres_data:
+  platformio_cache:
+

@@ -1,0 +1,28 @@
+FROM node:22-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM dependencies AS development
+COPY nest-cli.json tsconfig.json ./
+COPY src ./src
+COPY scripts ./scripts
+EXPOSE 3001
+CMD ["npm", "run", "start:dev"]
+
+FROM dependencies AS build
+COPY nest-cli.json tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+FROM node:22-bookworm-slim AS production
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY --from=build /app/dist ./dist
+COPY scripts ./scripts
+USER node
+EXPOSE 3001
+CMD ["node", "dist/main.js"]
+

@@ -1,0 +1,23 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+dist/
+coverage/
+.pio/
+.platformio/
+*.log
+*.tsbuildinfo
+
+# Material de clase y documentos de planificación locales
+/SD/
+/PLAN_DESPLIEGUE_LOCAL_Y_PROXMOX.md
+/ARQUITECTURA_Y_TECNOLOGIAS.md
+
+# Configuración local de herramientas y agentes
+/.aws/
+/.codex/
+/.agent/
+/.agents/
+

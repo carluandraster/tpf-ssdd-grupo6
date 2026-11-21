@@ -1,2 +1,56 @@
-# tpf-ssdd
+# TP Final · Seguimiento de mascotas · Grupo Rodriguez
+
+Este repositorio reúne el firmware, el backend NestJS y el frontend Next.js del TP. La variante asignada es **Compartir mascota y roles**. La versión actual prepara el entorno local y verifica conexiones; todavía no implementa autenticación, mascotas, roles, mapa, LoRa ni BLE. La consigna está en [TP FINAL CONSIGNA v1.4.pdf](<TP FINAL CONSIGNA v1.4.pdf>).
+
+## Arranque local
+
+Requisitos: Docker Engine con Compose e Internet para descargar dependencias e imágenes. Cada integrante usa su propio `.env` y una base PostgreSQL local.
+
+```sh
+cp .env.example .env
+docker compose up --build
+```
+
+Abrir <http://localhost:3000>. La página consulta `/api/health` a través de Next.js y muestra si NestJS llega a PostgreSQL. El backend también responde directamente en <http://localhost:3001/api/health>. Los puertos 3000 y 3001 están publicados solo en `127.0.0.1`; PostgreSQL no publica puerto al host.
+
+Para detener el entorno: `docker compose down`. El volumen de PostgreSQL se conserva entre arranques. Las contraseñas del archivo `.env.example` son únicamente para desarrollo local; cambiar los valores antes de usar otro entorno. Nunca subir `.env` ni claves reales al repositorio.
+
+## Qué está conectado
+
+```text
+Navegador → Next.js :3000 → /api/* → NestJS :3001 → PostgreSQL
+      └───────── @ovenbird/react → Ovenbird Cloud (cuando exista token)
+NestJS ───────── @ovenbird/node  → Ovenbird Cloud (con credenciales)
+```
+
+La Cloud API de Ovenbird, la app Android y el dispositivo virtual pertenecen a la cátedra y no se levantan en Compose. El backend contiene el SDK `@ovenbird/node`; el frontend contiene `@ovenbird/react`, compatible con React 18. Por esa compatibilidad el esqueleto usa NestJS 10 y Next.js 15 con Pages Router. Los SDK están instalados, pero el portal aún no solicita un token de embebido y no muestra el mapa.
+
+Cuando se reciban credenciales del tenant, completar `OVENBIRD_CLIENT_ID` y `OVENBIRD_CLIENT_SECRET` en `.env`. Para comprobar la salida del backend hacia la plataforma sin exponer dispositivos ni secretos:
+
+```sh
+docker compose exec backend npm run check:ovenbird
+```
+
+La comprobación usa `@ovenbird/node` y realiza una lectura de hasta un dispositivo. Ovenbird exige registrar el origen del navegador para el SDK React; en local será `http://localhost:3000`. Ver [documentación del proyecto](https://iotplatform.ovenbirdconsulting.com.ar/plataforma/proyecto).
+
+## Firmware y simulación
+
+Los proyectos PlatformIO se encuentran en `firmware/collar` (Arduino Nano ATmega328) y `firmware/unit` (WEMOS D1 R32 ESP32). Los archivos `wokwi.toml` y `diagram.json` permiten abrirlos en Wokwi. El diagrama de la unidad usa una ESP32 DevKit simulada como sustituto del chip; no reproduce el cableado real de la WEMOS. Los programas actuales solo imprimen un mensaje para verificar compilación.
+
+El contenedor `firmware-tools` es opcional y se ejecuta como tarea puntual:
+
+```sh
+docker compose run --rm firmware-tools pio run --project-dir collar
+docker compose run --rm firmware-tools pio run --project-dir unit
+```
+
+Wokwi CLI requiere un token personal en `WOKWI_CLI_TOKEN` y ejecuta la simulación en la nube. Una vez compilado un proyecto, se puede probar con `docker compose run --rm firmware-tools wokwi-cli collar` o `... wokwi-cli unit`. Wokwi no reemplaza la prueba física de BLE; el simulador `lora-unit --chaos` de la cátedra se añadirá cuando esté disponible.
+
+## Estructura y próximos contratos
+
+- `backend`: NestJS y PostgreSQL; los módulos de dominio se desarrollarán aquí.
+- `frontend`: Next.js; el mapa de Ovenbird se añadirá con un token corto emitido por NestJS.
+- `firmware`: collar, unidad, código compartido y configuración de simulación.
+- `docs/contracts`: acuerdo de tramas LoRa y API backend–frontend entre grupos, pendiente de definición.
+- `.github/workflows/ci.yml`: comprueba compilación de frontend, backend y firmware, además de validar Compose. No despliega a Proxmox.
 

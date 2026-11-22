@@ -3,11 +3,11 @@
 ## Proposito
 
 Este repositorio contiene el Trabajo Practico Final de Sistemas Distribuidos:
-seguimiento de mascotas, desarrollado por el Grupo Rodriguez.
+seguimiento de mascotas, desarrollado por el Grupo 6 (Grupo Rodriguez).
 
-La variante asignada es **Compartir mascota y roles**. Antes de modificar
-codigo, documentacion o contratos, leer `README.md` y la documentacion
-correspondiente a la zona afectada.
+La variante asignada es **Compartir mascota y roles** (`sharing-roles`).
+Antes de modificar codigo, documentacion o contratos, leer `README.md` y la
+documentacion correspondiente a la zona afectada.
 
 ## Tecnologias principales
 
@@ -59,8 +59,18 @@ todas estas ubicaciones segun su contenido:
 - **Analisis y diseño:** `docs/artefactos de analisis y diseño/*.md`.
   Contiene modelo de dominio, casos de uso, componentes, despliegue,
   secuencias y casos de uso detallados.
-- **Interoperabilidad:** `docs/interfaces/*.md`.
-  Contiene acuerdos de protocolo, interfaces y el informe del Grupo 1.
+- **Interoperabilidad:** `docs/interfaces/ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md`
+  es el **unico documento vigente** dentro de `docs/interfaces/` para las
+  interfaces consensuadas entre grupos (Interfaz 1: LoRa/`RadioSim`
+  collar–unidad; Interfaz 1b: perfil BLE v1 unidad–Ovenbird; Interfaz 2: API
+  REST frontend–backend `/api/v1`). Aunque el archivo fue redactado por el
+  Grupo 7 (donde figura `*(Nosotros)*` en la fila del Grupo 7), nosotros somos
+  el **Grupo 6** (`sharing-roles`), por lo que debemos implementar la base
+  comun mas nuestra variante `sharing-roles`. El resto de los archivos en
+  `docs/interfaces/` (`COMPATIBILIDAD_grupo4.md`, `COMPATIBILIDAD_FRONT_BACK.md`,
+  `Informe_Grupo1_Interoperabilidad.md`, `Informe_Grupo1_Interoperabilidad.pdf`,
+  `INTEROPERABILIDAD.md` e `INTEROPERABILIDAD_v2.1.md`) estan **deprecados** y
+  no deben utilizarse como referencia ni especificacion.
 - **Contratos entre componentes:** `docs/contracts/*.md`.
   Reserva los acuerdos de tramas LoRa y API backend–frontend.
 - **Documentacion del backend:** `backend/docs/*.md`.

@@ -1,3 +1,7 @@
+> [!WARNING]
+> **DOCUMENTO DEPRECADO.** No utilizar como especificación ni referencia para implementación.
+> El único documento de interfaces vigente en esta carpeta es [`ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md`](./ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md) (acuerdo completo consensuado entre grupos; recordar que nosotros somos el **Grupo 6**, variante `sharing-roles`).
+
 # 🔗 Compatibilidad Definitiva Frontend ↔ Backend (Estándar Unificado)
 
 Este documento reúne **la mejor opción unificada** para que el Frontend (Next.js) de cualquier grupo funcione con el Backend (NestJS) de cualquier otro grupo sin tocar código, integrando el contrato `/api/v1` + `GET /capabilities` + RFC 9457 con todas las protecciones de tolerancia a fallos, conexión a Ovenbird y la variante **Mascota Perdida (`lost-pet`)**.
@@ -172,7 +176,7 @@ Identificadores oficiales para `variants`: `power-saving`, `gps-quality`, `link-
 
 ---
 
-## 8. Puntos a Confirmar / Debatir entre Todos los Grupos
+## 8. Puntos acordados entre Todos los Grupos
 
 Para dejar cerrado el acuerdo de **Frontend ↔ Backend** antes de implementar, proponemos confirmar estos 5 puntos clave:
 

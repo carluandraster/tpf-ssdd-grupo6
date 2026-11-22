@@ -1,3 +1,7 @@
+> [!WARNING]
+> **DOCUMENTO DEPRECADO.** No utilizar como especificación ni referencia para implementación.
+> El único documento de interfaces vigente en esta carpeta es [`ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md`](./ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md) (acuerdo completo consensuado entre grupos; recordar que nosotros somos el **Grupo 6**, variante `sharing-roles`).
+
 # Protocolo de Interoperabilidad de Tramas de Radio (LoRa / RadioSim) - v2
 
 ## 1\. Resumen de cambios respecto a la versión anterior (INTEROPERABILIDAD.md v1)

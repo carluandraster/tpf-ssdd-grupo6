@@ -1,3 +1,7 @@
+> [!WARNING]
+> **DOCUMENTO DEPRECADO.** No utilizar como especificación ni referencia para implementación.
+> El único documento de interfaces vigente en esta carpeta es [`ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md`](./ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md) (acuerdo completo consensuado entre grupos; recordar que nosotros somos el **Grupo 6**, variante `sharing-roles`).
+
 # 📡 Protocolo de Interoperabilidad de Tramas de Radio (LoRa / RadioSim)
 **Proyecto:** TP Final — Sistema IoT de Seguimiento de Mascotas  
 **Grupo Proponente:** Grupo 7 (Frickmann — Variante "Mascota perdida")  

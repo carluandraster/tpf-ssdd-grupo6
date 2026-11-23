@@ -1,6 +1,6 @@
 # TP Final · Seguimiento de mascotas · Grupo Rodriguez
 
-Este repositorio reúne el firmware, el backend NestJS y el frontend Next.js del TP. La variante asignada es **Compartir mascota y roles**. La versión actual prepara el entorno local y verifica conexiones; todavía no implementa autenticación, mascotas, roles, mapa, LoRa ni BLE. La consigna está en [TP FINAL CONSIGNA v1.4.pdf](<TP FINAL CONSIGNA v1.4.pdf>).
+Este repositorio reúne el firmware, el backend NestJS y el frontend Next.js del TP. La variante asignada es **Compartir mascota y roles** (`sharing-roles`). El backend implementa el contrato interoperable `/api/v1`, persistencia en PostgreSQL con migraciones TypeORM, autenticación JWT, CRUD de mascotas, emparejamiento y vinculación con dispositivos mediante `@ovenbird/node`, tokens de embebido, y los endpoints propios de la variante `sharing-roles` (roles `owner`/`caregiver`/`viewer`, vigencia temporal y comandos al collar). La consigna está en [TP FINAL CONSIGNA v1.4.pdf](<TP FINAL CONSIGNA v1.4.pdf>).
 
 ## Arranque local
 
@@ -11,9 +11,11 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Abrir <http://localhost:3000>. La página consulta `/api/health` a través de Next.js y muestra si NestJS llega a PostgreSQL. El backend también responde directamente en <http://localhost:3001/api/health>. Los puertos 3000 y 3001 están publicados solo en `127.0.0.1`; PostgreSQL no publica puerto al host.
+Abrir <http://localhost:3000>. La página consulta `/api/health` a través de Next.js y muestra si NestJS llega a PostgreSQL. El backend también responde directamente en <http://localhost:3001/api/health>, expone la API bajo `/api/v1` y la documentación OpenAPI/Swagger en <http://localhost:3001/api/docs> (JSON en <http://localhost:3001/api/docs-json>). Los puertos 3000 y 3001 están publicados solo en `127.0.0.1`; PostgreSQL no publica puerto al host en Compose.
 
-Para detener el entorno: `docker compose down`. El volumen de PostgreSQL se conserva entre arranques. Las contraseñas del archivo `.env.example` son únicamente para desarrollo local; cambiar los valores antes de usar otro entorno. Nunca subir `.env` ni claves reales al repositorio.
+Para ejecutar el backend directamente contra una instancia local de PostgreSQL (sin Docker), crear la base de datos `sdtp` y definir `DATABASE_URL` y `JWT_SECRET` (ver `backend/docs/README.md`). Las migraciones de TypeORM se ejecutan automáticamente al iniciar (`DB_MIGRATIONS_RUN=true`) o manualmente con `npm run migration:run` dentro de `backend/`.
+
+Para detener el entorno: `docker compose down`. El volumen de PostgreSQL se conserva entre arranques. Las contraseñas y `JWT_SECRET` del archivo `.env.example` son únicamente para desarrollo local; cambiar los valores antes de usar otro entorno. Nunca subir `.env` ni claves reales al repositorio.
 
 ## Qué está conectado
 

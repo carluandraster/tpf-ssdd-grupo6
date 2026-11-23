@@ -4,14 +4,14 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM dependencies AS development
-COPY nest-cli.json tsconfig.json ./
+COPY nest-cli.json tsconfig.json tsconfig.build.json jest.config.js ./
 COPY src ./src
 COPY scripts ./scripts
 EXPOSE 3001
 CMD ["npm", "run", "start:dev"]
 
 FROM dependencies AS build
-COPY nest-cli.json tsconfig.json ./
+COPY nest-cli.json tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
 

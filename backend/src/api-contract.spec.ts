@@ -1,0 +1,330 @@
+import { INestApplication } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
+import * as request from 'supertest';
+import { DataSource } from 'typeorm';
+import { appSetupTestHelpers } from './test-helpers/in-memory-repositories';
+import { configureApp } from './app.setup';
+import { AuthController } from './auth/auth.controller';
+import { AuthService } from './auth/auth.service';
+import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
+import { PasswordHasher } from './auth/password.hasher';
+import { CapabilitiesController } from './capabilities/capabilities.controller';
+import {
+  OVENBIRD_GATEWAY,
+  PAIRING_CODE_REPOSITORY,
+  PET_REPOSITORY,
+  SHARING_REPOSITORY,
+  USER_REPOSITORY,
+} from './common/constants/injection-tokens';
+import { DeviceController } from './devices/device.controller';
+import { DeviceService } from './devices/device.service';
+import { HealthController } from './health/health.controller';
+import { IOvenbirdGateway } from './ovenbird/ovenbird.gateway.interface';
+import { PetController } from './pets/pet.controller';
+import { PetService } from './pets/pet.service';
+import { PetRoleGuard } from './sharing/guards/pet-role.guard';
+import { SharingController } from './sharing/sharing.controller';
+import { SharingService } from './sharing/sharing.service';
+
+describe('API Contract & Variante sharing-roles (HTTP)', () => {
+  let app: INestApplication;
+  let ovenbirdMock: jest.Mocked<IOvenbirdGateway>;
+
+  beforeEach(async () => {
+    const stores = appSetupTestHelpers();
+    const now = Date.now();
+    ovenbirdMock = {
+      createPairingCode: jest.fn(async () => ({
+        code: 'PAIR-1234',
+        expiresAt: new Date(now + 10 * 60_000),
+      })),
+      listTenantDevices: jest.fn(async () => [
+        {
+          deviceId: 'dev_collar_1',
+          productId: 'ob.lora.unit',
+          name: 'Collar Grupo 6',
+          online: true,
+          lastSeenAt: new Date(now - 5_000),
+          createdAt: new Date(now + 1_000),
+        },
+      ]),
+      getDevice: jest.fn(async (deviceId: string) => ({
+        deviceId,
+        productId: 'ob.lora.unit',
+        name: 'Collar Grupo 6',
+        online: true,
+        lastSeenAt: new Date(now - 5_000),
+        createdAt: new Date(now + 1_000),
+      })),
+      createEmbedToken: jest.fn(async (_deviceIds: string[], _ttlS: number) => ({
+        token: 'ob_embed_signed_token',
+        expiresAt: new Date(now + 900_000),
+      })),
+      sendCommand: jest.fn(async (deviceId: string, dp: string, value: number) => ({
+        commandId: `cmd_${randomUUID().slice(0, 8)}`,
+        deviceId,
+        dps: { [dp]: value },
+        status: 'pending',
+        createdAt: new Date(now),
+        expiresAt: new Date(now + 60_000),
+      })),
+    };
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        JwtModule.register({
+          secret: 'contract-test-secret-key-min-32-chars',
+          signOptions: { expiresIn: 3600 },
+        }),
+      ],
+      controllers: [
+        HealthController,
+        CapabilitiesController,
+        AuthController,
+        PetController,
+        SharingController,
+        DeviceController,
+      ],
+      providers: [
+        PasswordHasher,
+        AuthService,
+        JwtAuthGuard,
+        PetService,
+        SharingService,
+        PetRoleGuard,
+        DeviceService,
+        { provide: USER_REPOSITORY, useValue: stores.userRepo },
+        { provide: PET_REPOSITORY, useValue: stores.petRepo },
+        { provide: SHARING_REPOSITORY, useValue: stores.sharingRepo },
+        { provide: PAIRING_CODE_REPOSITORY, useValue: stores.pairingRepo },
+        { provide: OVENBIRD_GATEWAY, useValue: ovenbirdMock },
+        {
+          provide: DataSource,
+          useValue: { query: jest.fn(async () => [{ '?column?': 1 }]) },
+        },
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('expone /api/health, /api/v1/capabilities y /api/docs-json con x-variant', async () => {
+    const health = await request(app.getHttpServer()).get('/api/health').expect(200);
+    expect(health.body).toEqual({ status: 'ok', database: 'ok' });
+
+    const caps = await request(app.getHttpServer()).get('/api/v1/capabilities').expect(200);
+    expect(caps.body).toEqual({ apiVersion: '1', variants: ['sharing-roles'] });
+
+    const swagger = await request(app.getHttpServer()).get('/api/docs-json').expect(200);
+    expect(swagger.body.paths['/api/v1/pets/shared'].get['x-variant']).toBe('sharing-roles');
+    expect(swagger.body.paths['/api/v1/pets/{petId}/shares'].post['x-variant']).toBe(
+      'sharing-roles',
+    );
+    expect(swagger.body.paths['/api/v1/pets/{petId}/commands'].post['x-variant']).toBe(
+      'sharing-roles',
+    );
+  });
+
+  it('ejecuta flujo completo interoperable y de variante sharing-roles con RFC 9457', async () => {
+    const http = request(app.getHttpServer());
+
+    // Registro tolerante a campos extra de frontends ajenos
+    const ownerReg = await http
+      .post('/api/v1/auth/register')
+      .send({
+        email: 'owner@grupo6.ar',
+        password: 'Password123',
+        name: 'Dueño',
+        extraFieldFromOtherGroup: 'ignored',
+      })
+      .expect(201);
+    const ownerToken = ownerReg.body.accessToken as string;
+
+    const caregiverReg = await http
+      .post('/api/v1/auth/register')
+      .send({ email: 'caregiver@grupo6.ar', password: 'Password123', name: 'Familiar' })
+      .expect(201);
+    const caregiverToken = caregiverReg.body.accessToken as string;
+
+    const viewerReg = await http
+      .post('/api/v1/auth/register')
+      .send({ email: 'viewer@grupo6.ar', password: 'Password123', name: 'Paseador' })
+      .expect(201);
+    const viewerToken = viewerReg.body.accessToken as string;
+
+    // Login y /auth/me
+    await http
+      .post('/api/v1/auth/login')
+      .send({ email: 'owner@grupo6.ar', password: 'Password123' })
+      .expect(200);
+    const me = await http
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(me.body.email).toBe('owner@grupo6.ar');
+
+    // Crear mascota: rechaza fechas imposibles y acepta fecha bisiesta real
+    const invalidFeb30 = await http
+      .post('/api/v1/pets')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: 'Toby', species: 'dog', birthDate: '2026-02-30' })
+      .expect(400);
+    expect(invalidFeb30.headers['content-type']).toContain('application/problem+json');
+    expect(invalidFeb30.body.code).toBe('VALIDATION_ERROR');
+
+    const invalidNonLeap = await http
+      .post('/api/v1/pets')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: 'Toby', species: 'dog', birthDate: '2025-02-29' })
+      .expect(400);
+    expect(invalidNonLeap.body.code).toBe('VALIDATION_ERROR');
+
+    const petRes = await http
+      .post('/api/v1/pets')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: 'Toby', species: 'dog', birthDate: '2024-02-29', unknownExtra: true })
+      .expect(201);
+    const petId = petRes.body.id as string;
+    expect(petRes.body.birthDate).toBe('2024-02-29');
+
+    // PATCH también rechaza fechas imposibles
+    await http
+      .patch(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ birthDate: '2025-02-29' })
+      .expect(400);
+
+    // Intentar vincular un dispositivo libre sin código de emparejamiento vigente -> 404 DEVICE_NOT_FOUND
+    const unlinkedWithoutPairing = await http
+      .put(`/api/v1/pets/${petId}/device`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ deviceId: 'dev_collar_1' })
+      .expect(404);
+    expect(unlinkedWithoutPairing.headers['content-type']).toContain('application/problem+json');
+    expect(unlinkedWithoutPairing.body.code).toBe('DEVICE_NOT_FOUND');
+
+    // Pairing code + listar dispositivos + vincular
+    await http
+      .post('/api/v1/pairing-codes')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ label: 'Collar Toby' })
+      .expect(201);
+
+    const devList = await http
+      .get('/api/v1/devices?page=1&limit=20')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(devList.body.data).toHaveLength(1);
+    expect(devList.body.data[0].deviceId).toBe('dev_collar_1');
+
+    const linked = await http
+      .put(`/api/v1/pets/${petId}/device`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ deviceId: 'dev_collar_1' })
+      .expect(200);
+    expect(linked.body.deviceId).toBe('dev_collar_1');
+
+    // Compartir mascota con caregiver y viewer
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    await http
+      .post(`/api/v1/pets/${petId}/shares`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ targetEmail: 'caregiver@grupo6.ar', role: 'caregiver', expiresAt: futureIso })
+      .expect(201);
+
+    const viewerShareRes = await http
+      .post(`/api/v1/pets/${petId}/shares`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ targetEmail: 'viewer@grupo6.ar', role: 'viewer' })
+      .expect(201);
+    const viewerShareId = viewerShareRes.body.id as string;
+
+    // Caregiver ve mascota en /pets y /pets/shared
+    const cgPets = await http
+      .get('/api/v1/pets')
+      .set('Authorization', `Bearer ${caregiverToken}`)
+      .expect(200);
+    expect(cgPets.body.data).toHaveLength(1);
+    expect(cgPets.body.data[0].role).toBe('caregiver');
+
+    const cgShared = await http
+      .get('/api/v1/pets/shared')
+      .set('Authorization', `Bearer ${caregiverToken}`)
+      .expect(200);
+    expect(cgShared.body.data).toHaveLength(1);
+    expect(cgShared.body.data[0].expiresAt).toBe(futureIso);
+
+    // Viewer puede pedir embed-token pero NO editar ni enviar comandos
+    await http
+      .post('/api/v1/embed-token')
+      .set('Authorization', `Bearer ${viewerToken}`)
+      .send({ petId })
+      .expect(200);
+
+    const viewerPatch = await http
+      .patch(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${viewerToken}`)
+      .send({ name: 'Hack' })
+      .expect(403);
+    expect(viewerPatch.headers['content-type']).toContain('application/problem+json');
+    expect(viewerPatch.body.code).toBe('FORBIDDEN_ROLE');
+
+    const viewerCmd = await http
+      .post(`/api/v1/pets/${petId}/commands`)
+      .set('Authorization', `Bearer ${viewerToken}`)
+      .send({ command: 'find_me', value: 10 })
+      .expect(403);
+    expect(viewerCmd.body.code).toBe('FORBIDDEN_ROLE');
+
+    // Caregiver SI puede enviar comando (202), pero valor fuera de rango da 400 RFC 9457
+    const cgCmd = await http
+      .post(`/api/v1/pets/${petId}/commands`)
+      .set('Authorization', `Bearer ${caregiverToken}`)
+      .send({ command: 'find_me', value: 10 })
+      .expect(202);
+    expect(cgCmd.body.command).toBe('find_me');
+    expect(cgCmd.body.status).toBe('pending');
+
+    const badCmd = await http
+      .post(`/api/v1/pets/${petId}/commands`)
+      .set('Authorization', `Bearer ${caregiverToken}`)
+      .send({ command: 'find_me', value: 99 })
+      .expect(400);
+    expect(badCmd.headers['content-type']).toContain('application/problem+json');
+    expect(badCmd.body.code).toBe('VALIDATION_ERROR');
+    expect(badCmd.body.errors.length).toBeGreaterThan(0);
+
+    // Dueño revoca acceso del viewer -> viewer recibe 404 PET_NOT_FOUND (anti-enumeración)
+    await http
+      .delete(`/api/v1/pets/${petId}/shares/${viewerShareId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(204);
+
+    const afterRevoke = await http
+      .get(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${viewerToken}`)
+      .expect(404);
+    expect(afterRevoke.body.code).toBe('PET_NOT_FOUND');
+
+    const embedAfterRevoke = await http
+      .post('/api/v1/embed-token')
+      .set('Authorization', `Bearer ${viewerToken}`)
+      .send({ petId })
+      .expect(404);
+    expect(embedAfterRevoke.body.code).toBe('PET_NOT_FOUND');
+
+    // Dueño borra mascota -> 204
+    await http
+      .delete(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(204);
+  });
+});

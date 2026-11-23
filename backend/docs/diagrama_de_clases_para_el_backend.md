@@ -80,6 +80,7 @@ classDiagram
     class PetService {
         -IPetRepository petRepo
         -ISharingRepository sharingRepo
+        -SharingService sharingService
         +findAccessibleByUser(userId: string, page: number, limit: number) Promise~PaginatedResponseDTO~
         +findSharedWithUser(userId: string, page: number, limit: number) Promise~PaginatedResponseDTO~
         +findByIdForUser(petId: string, userId: string) Promise~PetResponseDTO~
@@ -97,14 +98,14 @@ classDiagram
         +updateShare(petId: string, shareId: string, ownerId: string, dto: UpdateShareDTO) Promise~PetShareResponseDTO~
         +revokeShare(petId: string, shareId: string, ownerId: string) Promise~void~
         +resolveEffectiveRole(userId: string, petId: string, now: Date) Promise~PetRole~
-        +assertPermission(userId: string, petId: string, allowedRoles: PetRole[]) Promise~void~
+        +assertPermission(userId: string, petId: string, allowedRoles: PetRole[]) Promise~PetRole~
     }
 
     class DeviceService {
         -IPetRepository petRepo
-        -ISharingRepository sharingRepo
         -IPairingCodeRepository pairingRepo
         -IOvenbirdGateway ovenbirdGateway
+        -SharingService sharingService
         +createPairingCode(userId: string, dto: CreatePairingCodeDTO) Promise~PairingCodeDTO~
         +listUserDevices(userId: string, page: number, limit: number) Promise~PaginatedDeviceDTO~
         +linkToPet(petId: string, userId: string, deviceId: string) Promise~PetResponseDTO~
@@ -284,34 +285,38 @@ classDiagram
         <<interface>>
         +findById(id: string) Promise~Pet~
         +findByDeviceId(deviceId: string) Promise~Pet~
-        +findAccessibleByUser(userId: string, page: number, limit: number) Promise~Pet[]~
-        +create(pet: Pet) Promise~Pet~
-        +update(id: string, data: Partial~Pet~) Promise~Pet~
-        +delete(id: string) Promise~void~
+        +findAllLinked() Promise~Pet[]~
+        +findAccessibleByUser(userId: string, page: number, limit: number, now: Date) Promise~AccessiblePetPage~
+        +findAccessibleDeviceIds(userId: string, now: Date) Promise~string[]~
+        +create(pet: CreatePetInput) Promise~Pet~
+        +update(id: string, data: UpdatePetInput) Promise~Pet~
+        +unlinkAndDelete(id: string) Promise~void~
     }
 
     class ISharingRepository {
         <<interface>>
         +findById(shareId: string) Promise~PetShare~
         +findActiveByPetAndUser(petId: string, userId: string, now: Date) Promise~PetShare~
+        +findNonRevokedByPetAndUser(petId: string, userId: string) Promise~PetShare~
         +findByPet(petId: string) Promise~PetShare[]~
         +findActiveForUser(userId: string, now: Date) Promise~PetShare[]~
-        +save(share: PetShare) Promise~PetShare~
-        +revoke(shareId: string) Promise~void~
+        +save(share: SavePetShareInput) Promise~PetShare~
+        +revoke(shareId: string, revokedAt: Date) Promise~void~
     }
 
     class IPairingCodeRepository {
         <<interface>>
-        +create(record: PairingCodeRecord) Promise~PairingCodeRecord~
-        +findRecentByUser(userId: string, since: Date) Promise~PairingCodeRecord[]~
+        +create(input: CreatePairingCodeRecordInput) Promise~PairingCodeRecord~
+        +findActiveByUser(userId: string, now: Date) Promise~PairingCodeRecord[]~
     }
 
     class IOvenbirdGateway {
         <<interface>>
-        +createPairingCode(label?: string) Promise~PairingCodeDTO~
-        +listTenantDevices() Promise~OvenbirdDevice[]~
-        +createEmbedToken(deviceIds: string[], ttlS: number) Promise~EmbedTokenDTO~
-        +sendCommand(deviceId: string, dp: string, value: number) Promise~OvenbirdCommand~
+        +createPairingCode(label?: string) Promise~OvenbirdPairingCodeResult~
+        +listTenantDevices() Promise~OvenbirdDeviceRecord[]~
+        +getDevice(deviceId: string) Promise~OvenbirdDeviceRecord~
+        +createEmbedToken(deviceIds: string[], ttlS: number) Promise~OvenbirdEmbedTokenResult~
+        +sendCommand(deviceId: string, dp: string, value: number, ttlS?: number) Promise~OvenbirdCommandResult~
     }
 
     class TypeOrmUserRepository
@@ -352,11 +357,12 @@ classDiagram
     AuthService --> IUserRepository
     PetService --> IPetRepository
     PetService --> ISharingRepository
+    PetService --> SharingService
     SharingService --> ISharingRepository
     SharingService --> IPetRepository
     SharingService --> IUserRepository
     DeviceService --> IPetRepository
-    DeviceService --> ISharingRepository
+    DeviceService --> SharingService
     DeviceService --> IPairingCodeRepository
     DeviceService --> IOvenbirdGateway
 

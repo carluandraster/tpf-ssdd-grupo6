@@ -11,7 +11,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Abrir <http://localhost:3000>. La página consulta `/api/health` a través de Next.js y muestra si NestJS llega a PostgreSQL. El backend también responde directamente en <http://localhost:3001/api/health>, expone la API bajo `/api/v1` y la documentación OpenAPI/Swagger en <http://localhost:3001/api/docs> (JSON en <http://localhost:3001/api/docs-json>). Los puertos 3000 y 3001 están publicados solo en `127.0.0.1`; PostgreSQL no publica puerto al host en Compose.
+Abrir <http://localhost:3000> para ingresar al portal. Ofrece cuentas, mascotas, perfil central adaptable a móvil, vinculación, mapa y accesos compartidos por rol. La vista `/preview` permite revisar el diseño con datos ilustrativos sin conectar dispositivos. Ver [guía del frontend](docs/FRONTEND.md). El backend también responde directamente en <http://localhost:3001/api/health>, expone la API bajo `/api/v1` y la documentación OpenAPI/Swagger en <http://localhost:3001/api/docs> (JSON en <http://localhost:3001/api/docs-json>). Los puertos 3000 y 3001 están publicados solo en `127.0.0.1`; PostgreSQL no publica puerto al host en Compose.
 
 Para ejecutar el backend directamente contra una instancia local de PostgreSQL (sin Docker), crear la base de datos `sdtp` y definir `DATABASE_URL` y `JWT_SECRET` (ver `backend/docs/README.md`). Las migraciones de TypeORM se ejecutan automáticamente al iniciar (`DB_MIGRATIONS_RUN=true`) o manualmente con `npm run migration:run` dentro de `backend/`.
 
@@ -25,7 +25,7 @@ Navegador → Next.js :3000 → /api/* → NestJS :3001 → PostgreSQL
 NestJS ───────── @ovenbird/node  → Ovenbird Cloud (con credenciales)
 ```
 
-La Cloud API de Ovenbird, la app Android y el dispositivo virtual pertenecen a la cátedra y no se levantan en Compose. El backend contiene el SDK `@ovenbird/node`; el frontend contiene `@ovenbird/react`, compatible con React 18. Por esa compatibilidad el esqueleto usa NestJS 10 y Next.js 15 con Pages Router. Los SDK están instalados, pero el portal aún no solicita un token de embebido y no muestra el mapa.
+La Cloud API de Ovenbird, la app Android y el dispositivo virtual pertenecen a la cátedra y no se levantan en Compose. El backend contiene el SDK `@ovenbird/node`; el frontend contiene `@ovenbird/react`, compatible con React 18. Por esa compatibilidad el esqueleto usa NestJS 10 y Next.js 15 con Pages Router. El portal solicita tokens cortos de embebido a NestJS y muestra el mapa y la telemetría con el SDK React. Para probar esa integración se requieren credenciales y dispositivos de Ovenbird; si no están disponibles se muestran estados de error o ausencia de datos.
 
 Cuando se reciban credenciales del tenant, completar `OVENBIRD_CLIENT_ID` y `OVENBIRD_CLIENT_SECRET` en `.env`. Para comprobar la salida del backend hacia la plataforma sin exponer dispositivos ni secretos:
 
@@ -50,9 +50,9 @@ Wokwi CLI requiere un token personal en `WOKWI_CLI_TOKEN` y ejecuta la simulaci�
 
 ## Estructura y próximos contratos
 
-- `backend`: NestJS y PostgreSQL; los módulos de dominio se desarrollarán aquí.
-- `frontend`: Next.js; el mapa de Ovenbird se añadirá con un token corto emitido por NestJS.
+- `backend`: NestJS y PostgreSQL; autenticación, mascotas, dispositivos y accesos compartidos.
+- `frontend`: Next.js; portal adaptable, mapa Ovenbird con tokens cortos, formularios y permisos por rol.
 - `firmware`: collar, unidad, código compartido y configuración de simulación.
-- `docs/contracts`: acuerdo de tramas LoRa y API backend–frontend entre grupos, pendiente de definición.
+- `docs/contracts`: referencia al acuerdo vigente entre grupos y extensión `sharing-roles`.
 - `.github/workflows/ci.yml`: comprueba compilación de frontend, backend y firmware, además de validar Compose. No despliega a Proxmox.
 

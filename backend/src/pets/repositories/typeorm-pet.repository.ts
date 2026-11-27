@@ -62,7 +62,9 @@ export class TypeOrmPetRepository implements IPetRepository {
     const offset = (page - 1) * limit;
     const rawAndEntities = await baseQb
       .addSelect('share.role', 'share_role')
-      .orderBy('pet.created_at', 'DESC')
+      // La paginación con joins resuelve los metadatos por propiedad de entidad.
+      .orderBy('pet.createdAt', 'DESC')
+      .addOrderBy('pet.id', 'DESC')
       .skip(offset)
       .take(limit)
       .getRawAndEntities();

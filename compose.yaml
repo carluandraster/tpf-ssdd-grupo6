@@ -45,10 +45,14 @@ services:
       PORT: 3000
       BACKEND_INTERNAL_URL: http://backend:3001
       NEXT_PUBLIC_OVENBIRD_URL: ${NEXT_PUBLIC_OVENBIRD_URL:-https://iotplatform.ovenbirdconsulting.com.ar}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
       WATCHPACK_POLLING: "true"
     volumes:
       - ./frontend/pages:/app/pages
       - ./frontend/styles:/app/styles
+      - ./frontend/components:/app/components
+      - ./frontend/lib:/app/lib
+      - ./frontend/public:/app/public
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

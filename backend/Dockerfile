@@ -4,6 +4,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM dependencies AS development
+# Nest usa `ps` para detener el proceso anterior al recargar en modo watch.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
 COPY nest-cli.json tsconfig.json tsconfig.build.json jest.config.js ./
 COPY src ./src
 COPY scripts ./scripts

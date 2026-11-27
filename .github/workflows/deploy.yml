@@ -62,6 +62,8 @@ jobs:
           set -euo pipefail
           cd /var/www/app
           docker compose --env-file .env -f compose.deploy.yaml config --quiet
-          docker compose --env-file .env -f compose.deploy.yaml up -d --build --wait db backend frontend
+          docker compose --env-file .env -f compose.deploy.yaml build backend
+          docker compose --env-file .env -f compose.deploy.yaml build frontend
+          docker compose --env-file .env -f compose.deploy.yaml up -d --no-build --wait db backend frontend
           curl -fsS http://127.0.0.1:3000/api/health
           docker compose --env-file .env -f compose.deploy.yaml ps

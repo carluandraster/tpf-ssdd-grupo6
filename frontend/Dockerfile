@@ -21,12 +21,13 @@ COPY components ./components
 COPY lib ./lib
 COPY public ./public
 RUN npm run build
+RUN npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS production
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/next.config.mjs ./next.config.mjs
 COPY --from=build /app/pages ./pages

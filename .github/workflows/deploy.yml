@@ -1,0 +1,67 @@
+name: Deploy SDTP
+
+on:
+  push:
+    branches: [local]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdtp-local-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, sdtp-deploy]
+    timeout-minutes: 45
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Comprobar servidor
+        run: |
+          set -euo pipefail
+          test -w /var/www/app
+          command -v rsync
+          docker info >/dev/null
+          docker compose version
+
+      - name: Copiar codigo
+        run: |
+          set -euo pipefail
+          rsync -a --delete \
+            --filter='P .env' \
+            --exclude='.git/' \
+            --exclude='.env' \
+            "$GITHUB_WORKSPACE/" /var/www/app/
+
+      - name: Crear .env desde GitHub Secrets
+        env:
+          DB_PASSWORD: ${{ secrets.SDTP_POSTGRES_PASSWORD }}
+          JWT_KEY: ${{ secrets.SDTP_JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$DB_PASSWORD"
+          test -n "$JWT_KEY"
+          umask 077
+          {
+            printf 'POSTGRES_DB=sdtp\nPOSTGRES_USER=sdtp\n'
+            printf 'POSTGRES_PASSWORD=%s\n' "$DB_PASSWORD"
+            printf 'JWT_SECRET=%s\n' "$JWT_KEY"
+            printf 'JWT_EXPIRES_IN_S=3600\n'
+            printf 'APP_BIND_IP=0.0.0.0\nAPP_PORT=3000\n'
+            printf 'APP_PUBLIC_ORIGIN=http://10.2.111.80:3000\n'
+          } > /var/www/app/.env
+          chmod 600 /var/www/app/.env
+
+      - name: Construir y levantar
+        run: |
+          set -euo pipefail
+          cd /var/www/app
+          docker compose --env-file .env -f compose.deploy.yaml config --quiet
+          docker compose --env-file .env -f compose.deploy.yaml up -d --build --wait db backend frontend
+          curl -fsS http://127.0.0.1:3000/api/health
+          docker compose --env-file .env -f compose.deploy.yaml ps

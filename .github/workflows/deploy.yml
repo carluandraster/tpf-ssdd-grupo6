@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, sdtp-deploy]
+    runs-on: self-hosted
     timeout-minutes: 45
     steps:
       - name: Descargar codigo

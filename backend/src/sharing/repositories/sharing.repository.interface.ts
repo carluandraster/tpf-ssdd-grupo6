@@ -11,6 +11,11 @@ export interface SavePetShareInput {
   revokedAt?: Date | null;
 }
 
+export interface UpdatePetShareInput {
+  role: ShareablePetRole;
+  expiresAt: Date | null;
+}
+
 export interface ISharingRepository {
   findById(shareId: string): Promise<PetShareEntity | null>;
   findActiveByPetAndUser(petId: string, userId: string, now: Date): Promise<PetShareEntity | null>;
@@ -18,5 +23,10 @@ export interface ISharingRepository {
   findByPet(petId: string): Promise<PetShareEntity[]>;
   findActiveForUser(userId: string, now: Date): Promise<PetShareEntity[]>;
   save(input: SavePetShareInput): Promise<PetShareEntity>;
+  updateIfNotRevoked(
+    shareId: string,
+    petId: string,
+    input: UpdatePetShareInput,
+  ): Promise<PetShareEntity | null>;
   revoke(shareId: string, revokedAt: Date): Promise<void>;
 }

@@ -18,6 +18,7 @@ import { PetShareEntity } from '../sharing/entities/pet-share.entity';
 import {
   ISharingRepository,
   SavePetShareInput,
+  UpdatePetShareInput,
 } from '../sharing/repositories/sharing.repository.interface';
 
 export function appSetupTestHelpers() {
@@ -119,6 +120,15 @@ export function appSetupTestHelpers() {
       shares.set(entity.id, entity);
       return entity;
     },
+    async updateIfNotRevoked(shareId: string, petId: string, input: UpdatePetShareInput) {
+      const share = shares.get(shareId);
+      if (!share || share.petId !== petId || share.revoked) return null;
+      share.role = input.role;
+      share.expiresAt = input.expiresAt;
+      share.updatedAt = new Date();
+      share.user = users.get(share.userId);
+      return share;
+    },
     async revoke(shareId: string, revokedAt: Date) {
       const s = shares.get(shareId);
       if (s) {
@@ -214,6 +224,12 @@ export function appSetupTestHelpers() {
       return pairingCodes.filter(
         (pc) => pc.userId === userId && pc.expiresAt.getTime() >= now.getTime(),
       );
+    },
+    async findUserIdsCoveringDeviceTime(deviceCreatedAt: Date, skewMs: number) {
+      const time = deviceCreatedAt.getTime();
+      return [...new Set(pairingCodes
+        .filter((pc) => pc.createdAt.getTime() - skewMs <= time && pc.expiresAt.getTime() >= time)
+        .map((pc) => pc.userId))];
     },
   };
 

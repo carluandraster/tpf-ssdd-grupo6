@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ReactNode, useCallback, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BatteryIndicator,
   DeviceMap,
@@ -25,7 +25,7 @@ type Props = {
 type Telemetry = {
   connection: ReactNode;
   battery: ReactNode;
-  lastSeen: string;
+  lastSeen: ReactNode;
   error?: string;
   map: ReactNode;
   recenter?: () => void;
@@ -154,7 +154,7 @@ function Overview({
           <div className="map-caption">
             <Icon name="clock" size={15} />
             {pet.deviceId
-              ? `Última señal · ${telemetry.lastSeen}`
+              ? <span>Última señal · {telemetry.lastSeen}</span>
               : 'La ubicación aparecerá cuando vincules un dispositivo.'}
           </div>
         </section>
@@ -163,14 +163,18 @@ function Overview({
     </>
   );
 }
-function LiveOverview(props: Props) {
-  const { status, loading, error } = useDeviceStatus(props.pet.deviceId!);
-  const [mapVersion, setMapVersion] = useState(0);
+function LiveOverview(props: Props & { deviceId: string }) {
+  const { status, loading, error } = useDeviceStatus(props.deviceId);
+  const [recenterKey, setRecenterKey] = useState(0);
   const battery = status?.dps.battery_pct?.value;
   const batteryPct =
     typeof battery === 'number' && Number.isFinite(battery) && battery >= 0 && battery <= 100
       ? battery
       : null;
+  const batteryLevel =
+    batteryPct === null ? null : batteryPct < 20 ? 'Baja' : batteryPct < 50 ? 'Media' : 'Alta';
+  const lastSeenAt = status?.lastSeenAt;
+  const lastSeen = relativeDate(lastSeenAt);
   return (
     <Overview
       {...props}
@@ -184,12 +188,19 @@ function LiveOverview(props: Props) {
         ) : (
           'Sin datos'
         ),
-        battery: error ? 'Sin datos' : <BatteryIndicator pct={batteryPct} />,
-        lastSeen: relativeDate(status?.lastSeenAt),
+        battery: error ? 'Sin datos' : (
+          <span className="battery-status">
+            <BatteryIndicator pct={batteryPct} />
+            {batteryLevel && <span className="battery-level">{batteryLevel}</span>}
+          </span>
+        ),
+        lastSeen: lastSeenAt && Number.isFinite(Date.parse(lastSeenAt)) ? (
+          <time dateTime={lastSeenAt}>{lastSeen}</time>
+        ) : lastSeen,
         error: error
           ? 'No pudimos actualizar el seguimiento. Los datos pueden estar desactualizados.'
           : undefined,
-        recenter: () => setMapVersion((n) => n + 1),
+        recenter: () => setRecenterKey((n) => n + 1),
         map: (
           <>
             {error && (
@@ -202,9 +213,9 @@ function LiveOverview(props: Props) {
             )}
             <div className="live-map">
               <DeviceMap
-                key={mapVersion}
-                deviceIds={[props.pet.deviceId!]}
-                followDeviceId={props.pet.deviceId!}
+                deviceIds={[props.deviceId]}
+                followDeviceId={props.deviceId}
+                recenterKey={recenterKey}
                 height={310}
                 showTrail={false}
               />
@@ -242,16 +253,36 @@ export function ExampleMap() {
     </div>
   );
 }
-export function PetOverview(props: Props) {
+function TrackingOverview(props: Props & { deviceId: string }) {
   const { token } = useSession();
+  const requests = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    requests.current?.abort();
+    requests.current = null;
+  }, [token]);
+
   const getToken = useCallback(async () => {
+    const controller = (requests.current ??= new AbortController());
     const result = await api<{ token: string }>(
       '/embed-token',
       token,
-      json('POST', { petId: props.pet.id, ttlS: 60 }),
+      { ...json('POST', { petId: props.pet.id, ttlS: 60 }), signal: controller.signal },
     );
     return result.token;
   }, [token, props.pet.id]);
+  return (
+    <OvenbirdProvider
+      baseUrl={
+        process.env.NEXT_PUBLIC_OVENBIRD_URL || 'https://iotplatform.ovenbirdconsulting.com.ar'
+      }
+      getToken={getToken}
+    >
+      <LiveOverview {...props} />
+    </OvenbirdProvider>
+  );
+}
+
+export function PetOverview(props: Props) {
   if (props.demo)
     return (
       <Overview
@@ -302,14 +333,10 @@ export function PetOverview(props: Props) {
       />
     );
   return (
-    <OvenbirdProvider
+    <TrackingOverview
       key={`${props.pet.id}-${props.pet.deviceId}`}
-      baseUrl={
-        process.env.NEXT_PUBLIC_OVENBIRD_URL || 'https://iotplatform.ovenbirdconsulting.com.ar'
-      }
-      getToken={getToken}
-    >
-      <LiveOverview {...props} />
-    </OvenbirdProvider>
+      {...props}
+      deviceId={props.pet.deviceId}
+    />
   );
 }

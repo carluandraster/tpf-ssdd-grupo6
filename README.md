@@ -17,6 +17,19 @@ Para ejecutar el backend directamente contra una instancia local de PostgreSQL (
 
 Para detener el entorno: `docker compose down`. El volumen de PostgreSQL se conserva entre arranques. Las contraseñas y `JWT_SECRET` del archivo `.env.example` son únicamente para desarrollo local; cambiar los valores antes de usar otro entorno. Nunca subir `.env` ni claves reales al repositorio.
 
+## Despliegue de la rama `local`
+
+Cada push a `local` ejecuta `.github/workflows/deploy.yml` en el runner del servidor. El workflow reconstruye el frontend y el backend y escribe `/var/www/app/.env` con permisos `600`. Ese archivo se regenera en cada despliegue: los valores persistentes se configuran como secretos de GitHub Actions en **Settings → Secrets and variables → Actions** del repositorio.
+
+| Secreto de GitHub Actions | Uso en el servidor |
+| --- | --- |
+| `SDTP_POSTGRES_PASSWORD` | Contraseña de PostgreSQL. |
+| `SDTP_JWT_SECRET` | Firma de los tokens de la aplicación. |
+| `SDTP_OVENBIRD_CLIENT_ID` | Identificador de integración con Ovenbird. |
+| `SDTP_OVENBIRD_CLIENT_SECRET` | Secreto de integración con Ovenbird. |
+
+El `clientId` y el `clientSecret` de Ovenbird se cargan en GitHub Actions, **nunca en Git**. El workflow detiene el despliegue si falta alguno. `OVENBIRD_URL` se configura con la dirección pública de la plataforma. Para que el mapa funcione desde el servidor, el proyecto de Ovenbird también debe autorizar el origen `http://10.2.111.80:3000` usado por este despliegue.
+
 ## Qué está conectado
 
 ```text

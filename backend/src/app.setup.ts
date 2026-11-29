@@ -6,6 +6,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ProblemDetailsDTO, ProblemFieldErrorDTO } from './common/dto/problem-details.dto';
 import { ProblemException, ProblemFieldError } from './common/errors/problem.exception';
 import { ProblemDetailsExceptionFilter } from './common/filters/problem-details.filter';
 
@@ -74,7 +75,9 @@ export function configureApp(app: INestApplication): void {
     .addBearerAuth()
     .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  const document = SwaggerModule.createDocument(app, swaggerConfig, {
+    extraModels: [ProblemDetailsDTO, ProblemFieldErrorDTO],
+  });
   SwaggerModule.setup('api/docs', app, document, {
     jsonDocumentUrl: 'api/docs-json',
   });

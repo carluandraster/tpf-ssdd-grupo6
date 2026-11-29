@@ -49,11 +49,19 @@ export function Dashboard({ petId, preview = false }: { petId?: string; preview?
   const { user, variants } = useSession();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState('');
-  const pets = useResource<Page<Pet>>(
-    !preview && !petId ? `/pets?page=${page}&limit=8` : null,
-    30000,
-  );
-  const detail = useResource<Pet>(!preview && petId ? `/pets/${resourceId(petId)}` : null, 30000);
+const refreshMs = variants.includes('sharing-roles')
+  ? 5000
+  : 30000;
+
+const pets = useResource<Page<Pet>>(
+  !preview && !petId ? `/pets?page=${page}&limit=8` : null,
+  refreshMs,
+);
+
+const detail = useResource<Pet>(
+  !preview && petId ? `/pets/${resourceId(petId)}` : null,
+  refreshMs,
+);
   const [dialog, setDialog] = useState<
     'add' | 'edit' | 'delete' | 'share' | 'sound' | 'interval' | null
   >(null);
@@ -131,7 +139,7 @@ export function Dashboard({ petId, preview = false }: { petId?: string; preview?
               aria-pressed={item.id === pet?.id}
             >
               <PetPhoto src={item.photoUrl} name={item.name} />
-              {item.name}
+              <span className="pet-selector-label">{item.name}</span>
             </button>
           ))}
           {preview && <span className="selector-hint">Tu mascota, en el centro de todo.</span>}

@@ -24,10 +24,11 @@ export async function api<T>(
     if (options.body) headers.set('Content-Type', 'application/json');
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(`${API_URL}${path}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+  ...options,
+  cache: 'no-store',
+  headers,
+  signal: controller.signal,
+});
     if (!response.ok) {
       const problem = await response.json().catch(() => ({}));
       if (response.status === 401 && token && typeof window !== 'undefined') {

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, message } from './api';
 import { useSession } from './session';
 
-export function useResource<T>(path: string | null, refreshMs = 0) {
+export function useResource<T>(
+  path: string | null,
+  refreshMs = 0,
+  load: (path: string, token: string, options: RequestInit) => Promise<T> = api,
+) {
   const { token } = useSession();
   const [result, setResult] = useState<{
     path: string | null;
@@ -24,7 +28,7 @@ export function useResource<T>(path: string | null, refreshMs = 0) {
       error: '',
       loading: true,
     }));
-    api<T>(path, token, { signal: controller.signal })
+    load(path, token, { signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted) setResult({ path, data, error: '', loading: false });
       })
@@ -33,18 +37,49 @@ export function useResource<T>(path: string | null, refreshMs = 0) {
           setResult({ path, data: null, error: message(error), loading: false });
       });
     return () => controller.abort();
-  }, [path, token, version]);
+  }, [path, token, version, load]);
   useEffect(() => {
-    if (!path || !refreshMs) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) reload();
-    }, refreshMs);
-    window.addEventListener('focus', reload);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', reload);
-    };
-  }, [path, refreshMs, reload]);
+  if (!path || !token || !refreshMs) return;
+  if (result.loading || result.path !== path) return;
+
+  const timer = window.setTimeout(() => {
+    reload();
+  }, refreshMs);
+
+  const refreshOnFocus = () => {
+    if (!document.hidden) {
+      reload();
+    }
+  };
+
+  window.addEventListener('focus', refreshOnFocus);
+
+  document.addEventListener(
+    'visibilitychange',
+    refreshOnFocus,
+  );
+
+  return () => {
+    window.clearTimeout(timer);
+
+    window.removeEventListener(
+      'focus',
+      refreshOnFocus,
+    );
+
+    document.removeEventListener(
+      'visibilitychange',
+      refreshOnFocus,
+    );
+  };
+}, [
+  path,
+  token,
+  refreshMs,
+  reload,
+  result.loading,
+  result.path,
+]);
   return {
     data: result.path === path ? result.data : null,
     error: result.path === path ? result.error : '',

@@ -1,0 +1,650 @@
+diff --git a/node_modules/@ovenbird/react/dist/index.cjs b/node_modules/@ovenbird/react/dist/index.cjs
+index 96539c8..510c3a4 100644
+--- a/node_modules/@ovenbird/react/dist/index.cjs
++++ b/node_modules/@ovenbird/react/dist/index.cjs
+@@ -73,7 +73,9 @@ var EmbedClient = class {
+   }
+   async request(path, init) {
+     const once = async (force) => {
++      init?.signal?.throwIfAborted();
+       const token = await this.tokenValue(force);
++      init?.signal?.throwIfAborted();
+       return fetch(this.baseUrl.replace(/\/$/, "") + path, {
+         ...init,
+         headers: { ...init?.headers, authorization: `Bearer ${token}` }
+@@ -83,8 +85,8 @@ var EmbedClient = class {
+     if (response.status === 401) response = await once(true);
+     return response;
+   }
+-  async json(path) {
+-    const response = await this.request(path);
++  async json(path, init) {
++    const response = await this.request(path, init);
+     if (!response.ok) throw new Error(`Ovenbird ${response.status}`);
+     return await response.json();
+   }
+@@ -830,48 +832,58 @@ function useDevices() {
+   const [loading, setLoading] = (0, import_react2.useState)(true);
+   const [error, setError] = (0, import_react2.useState)();
+   (0, import_react2.useEffect)(() => {
+-    let alive = true;
++    const ac = new AbortController();
+     setLoading(true);
+-    client.json("/v1/embed/devices").then((body) => {
+-      if (alive) setDevices(body.items);
++    client.json("/v1/embed/devices", { signal: ac.signal }).then((body) => {
++      if (!ac.signal.aborted) setDevices(body.items);
+     }).catch((err) => {
+-      if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++      if (!ac.signal.aborted) setError(err instanceof Error ? err : new Error(String(err)));
+     }).finally(() => {
+-      if (alive) setLoading(false);
++      if (!ac.signal.aborted) setLoading(false);
+     });
+-    return () => {
+-      alive = false;
+-    };
++    return () => ac.abort();
+   }, [client]);
+   return { devices, loading, error };
+ }
++function waitForReconnect(ms, signal) {
++  if (signal.aborted) return Promise.resolve();
++  return new Promise((resolve) => {
++    const done = () => {
++      clearTimeout(timer);
++      signal.removeEventListener("abort", done);
++      resolve();
++    };
++    const timer = setTimeout(done, ms);
++    signal.addEventListener("abort", done, { once: true });
++  });
++}
+ function useDeviceStatus(deviceId) {
+   const client = useEmbedClient();
+   const [status, setStatus] = (0, import_react2.useState)();
+   const [loading, setLoading] = (0, import_react2.useState)(true);
+   const [error, setError] = (0, import_react2.useState)();
+   (0, import_react2.useEffect)(() => {
+-    let alive = true;
+-    let closed = false;
+     const ac = new AbortController();
+     setLoading(true);
+-    client.json(`/v1/embed/devices/${deviceId}/status`).then((body) => {
+-      if (alive) setStatus(body);
++    client.json(`/v1/embed/devices/${deviceId}/status`, { signal: ac.signal }).then((body) => {
++      if (!ac.signal.aborted) setStatus(body);
+     }).catch((err) => {
+-      if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++      if (!ac.signal.aborted) setError(err instanceof Error ? err : new Error(String(err)));
+     }).finally(() => {
+-      if (alive) setLoading(false);
++      if (!ac.signal.aborted) setLoading(false);
+     });
+     const loop = async () => {
+       let lastId = "";
+       let attempt = 0;
+-      while (!closed) {
++      while (!ac.signal.aborted) {
+         try {
+           const token = await client.tokenValue();
++          ac.signal.throwIfAborted();
+           const response = await fetch(`${client.baseUrl.replace(/\/$/, "")}/v1/embed/stream?deviceId=${deviceId}`, {
+             headers: { authorization: `Bearer ${token}`, accept: "text/event-stream", ...lastId ? { "last-event-id": lastId } : {} },
+             signal: ac.signal
+           });
++          ac.signal.throwIfAborted();
+           if (response.status === 401) {
+             await client.tokenValue(true);
+             continue;
+@@ -881,40 +893,40 @@ function useDeviceStatus(deviceId) {
+           const reader = response.body.getReader();
+           const decoder = new TextDecoder();
+           let buf = "";
+-          while (!closed) {
+-            const chunk = await reader.read();
+-            if (chunk.done) break;
+-            buf += decoder.decode(chunk.value, { stream: true });
+-            const frames = buf.split("\n\n");
+-            buf = frames.pop() ?? "";
+-            for (const frame of frames) {
+-              if (!frame || frame.startsWith(":")) continue;
+-              const id = frame.match(/(?:^|\n)id: (\S+)/)?.[1];
+-              const type = frame.match(/(?:^|\n)event: (\S+)/)?.[1];
+-              const data = frame.match(/(?:^|\n)data: (.*)/)?.[1];
+-              if (!type || !data || !alive) continue;
+-              if (id) lastId = id;
+-              const payload = JSON.parse(data);
+-              if (payload.deviceId && payload.deviceId !== deviceId) continue;
+-              setStatus((current) => applyEvent(current, deviceId, type, payload));
++          try {
++            while (!ac.signal.aborted) {
++              const chunk = await reader.read();
++              if (chunk.done) break;
++              buf += decoder.decode(chunk.value, { stream: true });
++              const frames = buf.split("\n\n");
++              buf = frames.pop() ?? "";
++              for (const frame of frames) {
++                if (!frame || frame.startsWith(":")) continue;
++                const id = frame.match(/(?:^|\n)id: (\S+)/)?.[1];
++                const type = frame.match(/(?:^|\n)event: (\S+)/)?.[1];
++                const data = frame.match(/(?:^|\n)data: (.*)/)?.[1];
++                if (!type || !data || ac.signal.aborted) continue;
++                if (id) lastId = id;
++                const payload = JSON.parse(data);
++                if (payload.deviceId && payload.deviceId !== deviceId) continue;
++                setStatus((current) => applyEvent(current, deviceId, type, payload));
++              }
+             }
++          } finally {
++            reader.releaseLock();
+           }
+-          if (!closed) await new Promise((resolve) => setTimeout(resolve, 250));
++          await waitForReconnect(250, ac.signal);
+         } catch (err) {
+-          if (closed || ac.signal.aborted) return;
+-          if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++          if (ac.signal.aborted) return;
++          setError(err instanceof Error ? err : new Error(String(err)));
+           const base = Math.min(1e3 * 2 ** attempt, 1e4);
+           attempt += 1;
+-          await new Promise((resolve) => setTimeout(resolve, base / 2));
++          await waitForReconnect(base / 2, ac.signal);
+         }
+       }
+     };
+     void loop();
+-    return () => {
+-      alive = false;
+-      closed = true;
+-      ac.abort();
+-    };
++    return () => ac.abort();
+   }, [client, deviceId]);
+   return { status, online: Boolean(status?.online), loading, error };
+ }
+@@ -971,7 +983,7 @@ function locationOf(value) {
+ }
+ function MapCanvas(props) {
+   const host = (0, import_react3.useRef)(null);
+-  const mapRef = (0, import_react3.useRef)(null);
++  const centerRef = (0, import_react3.useRef)(null);
+   const positions = (0, import_react3.useRef)(new globalThis.Map());
+   const followRef = (0, import_react3.useRef)(props.followDeviceId);
+   const clickRef = (0, import_react3.useRef)(props.onMarkerClick);
+@@ -986,18 +998,34 @@ function MapCanvas(props) {
+   (0, import_react3.useEffect)(() => {
+     const node = host.current;
+     if (!node) return;
+-    let cancelled = false;
+     let map = null;
+     const roots = [];
+-    const timers = [];
++    let timer;
++    let removeZoomListeners;
+     const ac = new AbortController();
+     void (async () => {
+       const loaded = await import("leaflet");
+       const L = loaded.default ?? loaded;
+-      if (cancelled) return;
++      if (ac.signal.aborted) return;
+       const created = L.map(node, { zoomControl: true }).setView([-38.0055, -57.5426], 13);
+       map = created;
+-      mapRef.current = created;
++      let zooming = false;
++      let pendingCenter;
++      const center = (point) => {
++        if (zooming) pendingCenter = point;
++        else created.panTo(point);
++      };
++      const onZoomStart = () => { zooming = true; };
++      const onZoomEnd = () => {
++        zooming = false;
++        if (!pendingCenter) return;
++        const point = pendingCenter;
++        pendingCenter = undefined;
++        center(point);
++      };
++      created.on("zoomstart", onZoomStart).on("zoomend", onZoomEnd);
++      removeZoomListeners = () => created.off("zoomstart", onZoomStart).off("zoomend", onZoomEnd);
++      centerRef.current = center;
+       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+       }).addTo(created);
+@@ -1026,53 +1054,56 @@ function MapCanvas(props) {
+         } else {
+           marker.setLatLng([point.lat, point.lon]);
+         }
+-        positions.current.set(device.deviceId, [point.lat, point.lon]);
+-        if (followRef.current === device.deviceId) created.panTo([point.lat, point.lon]);
++        const previous = positions.current.get(device.deviceId);
++        const next = [point.lat, point.lon];
++        positions.current.set(device.deviceId, next);
++        if (followRef.current === device.deviceId &&
++            (!previous || previous[0] !== next[0] || previous[1] !== next[1])) center(next);
+       };
+       const refresh = async () => {
+         for (const device of selected) {
+           try {
+             const status = await client.json(
+-              `/v1/embed/devices/${device.deviceId}/status`
++              `/v1/embed/devices/${device.deviceId}/status`, { signal: ac.signal }
+             );
+-            if (cancelled) return;
++            if (ac.signal.aborted) return;
+             const point = locationOf(status.dps.location?.value);
+             if (point) place(device, point);
+             if (!props.showTrail || device.productId === "ob.beacon.scanner") continue;
+             const from = new Date(Date.now() - (props.trailMinutes ?? 30) * 6e4).toISOString();
+             const history = await client.json(
+-              `/v1/embed/devices/${device.deviceId}/history?dp=location&from=${encodeURIComponent(from)}&limit=200`
++              `/v1/embed/devices/${device.deviceId}/history?dp=location&from=${encodeURIComponent(from)}&limit=200`, { signal: ac.signal }
+             );
+             const coords = history.items.map((item) => locationOf(item.value)).filter((item) => Boolean(item)).map((item) => [item.lat, item.lon]);
+-            if (!coords.length || cancelled) continue;
++            if (!coords.length || ac.signal.aborted) continue;
+             const line = lines.get(device.deviceId);
+             if (line) line.setLatLngs(coords);
+             else lines.set(device.deviceId, L.polyline(coords, { color: "#0b6e4f", weight: 3 }).addTo(created));
+           } catch {
+-            if (cancelled) return;
++            if (ac.signal.aborted) return;
+           }
+         }
+       };
+-      await refresh();
+-      if (cancelled) return;
+-      const timer = setInterval(() => {
+-        void refresh().catch(() => void 0);
+-      }, 5e3);
+-      timers.push(timer);
++      const poll = async () => {
++        await refresh();
++        if (!ac.signal.aborted) timer = setTimeout(poll, 5e3);
++      };
++      await poll();
+     })();
+     return () => {
+-      cancelled = true;
++      centerRef.current = null;
++      positions.current.clear();
+       ac.abort();
+-      for (const timer of timers) clearInterval(timer);
++      clearTimeout(timer);
+       for (const root of roots) queueMicrotask(() => root.unmount());
++      removeZoomListeners?.();
+       map?.remove();
+-      mapRef.current = null;
+     };
+   }, [client, ids, props.showTrail, props.trailMinutes, props.zones]);
+   (0, import_react3.useEffect)(() => {
+     const point = props.followDeviceId ? positions.current.get(props.followDeviceId) : void 0;
+-    if (point) mapRef.current?.panTo(point);
+-  }, [props.followDeviceId]);
++    if (point) centerRef.current?.(point);
++  }, [props.followDeviceId, props.recenterKey]);
+   return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { ref: host, className: "ob-map", style: { height: props.height ?? 420 } });
+ }
+ 
+@@ -1130,6 +1161,7 @@ function DeviceCard({ device, status }) {
+ function DeviceMap({
+   deviceIds,
+   followDeviceId,
++  recenterKey,
+   showTrail,
+   trailMinutes = 30,
+   height = 420,
+@@ -1142,6 +1174,7 @@ function DeviceMap({
+     {
+       deviceIds,
+       followDeviceId,
++      recenterKey,
+       showTrail,
+       trailMinutes,
+       height,
+diff --git a/node_modules/@ovenbird/react/dist/index.d.cts b/node_modules/@ovenbird/react/dist/index.d.cts
+index 649d0f6..32308cf 100644
+--- a/node_modules/@ovenbird/react/dist/index.d.cts
++++ b/node_modules/@ovenbird/react/dist/index.d.cts
+@@ -30,7 +30,7 @@ declare class EmbedClient {
+     constructor(baseUrl: string, getToken: () => Promise<string>);
+     tokenValue(force?: boolean): Promise<string>;
+     request(path: string, init?: RequestInit): Promise<Response>;
+-    json<T>(path: string): Promise<T>;
++    json<T>(path: string, init?: RequestInit): Promise<T>;
+ }
+ 
+ declare function OvenbirdProvider({ baseUrl, getToken, children, }: {
+@@ -90,6 +90,7 @@ declare function DeviceCard({ device, status }: {
+ declare function DeviceMap({ deviceIds, followDeviceId, showTrail, trailMinutes, height, onMarkerClick, renderPopup, zones: zoneList, }: {
+     deviceIds: string[];
+     followDeviceId?: string;
++    recenterKey?: number;
+     showTrail?: boolean;
+     trailMinutes?: number;
+     height?: number;
+diff --git a/node_modules/@ovenbird/react/dist/index.d.ts b/node_modules/@ovenbird/react/dist/index.d.ts
+index 649d0f6..32308cf 100644
+--- a/node_modules/@ovenbird/react/dist/index.d.ts
++++ b/node_modules/@ovenbird/react/dist/index.d.ts
+@@ -30,7 +30,7 @@ declare class EmbedClient {
+     constructor(baseUrl: string, getToken: () => Promise<string>);
+     tokenValue(force?: boolean): Promise<string>;
+     request(path: string, init?: RequestInit): Promise<Response>;
+-    json<T>(path: string): Promise<T>;
++    json<T>(path: string, init?: RequestInit): Promise<T>;
+ }
+ 
+ declare function OvenbirdProvider({ baseUrl, getToken, children, }: {
+@@ -90,6 +90,7 @@ declare function DeviceCard({ device, status }: {
+ declare function DeviceMap({ deviceIds, followDeviceId, showTrail, trailMinutes, height, onMarkerClick, renderPopup, zones: zoneList, }: {
+     deviceIds: string[];
+     followDeviceId?: string;
++    recenterKey?: number;
+     showTrail?: boolean;
+     trailMinutes?: number;
+     height?: number;
+diff --git a/node_modules/@ovenbird/react/dist/index.js b/node_modules/@ovenbird/react/dist/index.js
+index 931a039..affa546 100644
+--- a/node_modules/@ovenbird/react/dist/index.js
++++ b/node_modules/@ovenbird/react/dist/index.js
+@@ -29,7 +29,9 @@ var EmbedClient = class {
+   }
+   async request(path, init) {
+     const once = async (force) => {
++      init?.signal?.throwIfAborted();
+       const token = await this.tokenValue(force);
++      init?.signal?.throwIfAborted();
+       return fetch(this.baseUrl.replace(/\/$/, "") + path, {
+         ...init,
+         headers: { ...init?.headers, authorization: `Bearer ${token}` }
+@@ -39,8 +41,8 @@ var EmbedClient = class {
+     if (response.status === 401) response = await once(true);
+     return response;
+   }
+-  async json(path) {
+-    const response = await this.request(path);
++  async json(path, init) {
++    const response = await this.request(path, init);
+     if (!response.ok) throw new Error(`Ovenbird ${response.status}`);
+     return await response.json();
+   }
+@@ -786,48 +788,58 @@ function useDevices() {
+   const [loading, setLoading] = useState(true);
+   const [error, setError] = useState();
+   useEffect2(() => {
+-    let alive = true;
++    const ac = new AbortController();
+     setLoading(true);
+-    client.json("/v1/embed/devices").then((body) => {
+-      if (alive) setDevices(body.items);
++    client.json("/v1/embed/devices", { signal: ac.signal }).then((body) => {
++      if (!ac.signal.aborted) setDevices(body.items);
+     }).catch((err) => {
+-      if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++      if (!ac.signal.aborted) setError(err instanceof Error ? err : new Error(String(err)));
+     }).finally(() => {
+-      if (alive) setLoading(false);
++      if (!ac.signal.aborted) setLoading(false);
+     });
+-    return () => {
+-      alive = false;
+-    };
++    return () => ac.abort();
+   }, [client]);
+   return { devices, loading, error };
+ }
++function waitForReconnect(ms, signal) {
++  if (signal.aborted) return Promise.resolve();
++  return new Promise((resolve) => {
++    const done = () => {
++      clearTimeout(timer);
++      signal.removeEventListener("abort", done);
++      resolve();
++    };
++    const timer = setTimeout(done, ms);
++    signal.addEventListener("abort", done, { once: true });
++  });
++}
+ function useDeviceStatus(deviceId) {
+   const client = useEmbedClient();
+   const [status, setStatus] = useState();
+   const [loading, setLoading] = useState(true);
+   const [error, setError] = useState();
+   useEffect2(() => {
+-    let alive = true;
+-    let closed = false;
+     const ac = new AbortController();
+     setLoading(true);
+-    client.json(`/v1/embed/devices/${deviceId}/status`).then((body) => {
+-      if (alive) setStatus(body);
++    client.json(`/v1/embed/devices/${deviceId}/status`, { signal: ac.signal }).then((body) => {
++      if (!ac.signal.aborted) setStatus(body);
+     }).catch((err) => {
+-      if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++      if (!ac.signal.aborted) setError(err instanceof Error ? err : new Error(String(err)));
+     }).finally(() => {
+-      if (alive) setLoading(false);
++      if (!ac.signal.aborted) setLoading(false);
+     });
+     const loop = async () => {
+       let lastId = "";
+       let attempt = 0;
+-      while (!closed) {
++      while (!ac.signal.aborted) {
+         try {
+           const token = await client.tokenValue();
++          ac.signal.throwIfAborted();
+           const response = await fetch(`${client.baseUrl.replace(/\/$/, "")}/v1/embed/stream?deviceId=${deviceId}`, {
+             headers: { authorization: `Bearer ${token}`, accept: "text/event-stream", ...lastId ? { "last-event-id": lastId } : {} },
+             signal: ac.signal
+           });
++          ac.signal.throwIfAborted();
+           if (response.status === 401) {
+             await client.tokenValue(true);
+             continue;
+@@ -837,40 +849,40 @@ function useDeviceStatus(deviceId) {
+           const reader = response.body.getReader();
+           const decoder = new TextDecoder();
+           let buf = "";
+-          while (!closed) {
+-            const chunk = await reader.read();
+-            if (chunk.done) break;
+-            buf += decoder.decode(chunk.value, { stream: true });
+-            const frames = buf.split("\n\n");
+-            buf = frames.pop() ?? "";
+-            for (const frame of frames) {
+-              if (!frame || frame.startsWith(":")) continue;
+-              const id = frame.match(/(?:^|\n)id: (\S+)/)?.[1];
+-              const type = frame.match(/(?:^|\n)event: (\S+)/)?.[1];
+-              const data = frame.match(/(?:^|\n)data: (.*)/)?.[1];
+-              if (!type || !data || !alive) continue;
+-              if (id) lastId = id;
+-              const payload = JSON.parse(data);
+-              if (payload.deviceId && payload.deviceId !== deviceId) continue;
+-              setStatus((current) => applyEvent(current, deviceId, type, payload));
++          try {
++            while (!ac.signal.aborted) {
++              const chunk = await reader.read();
++              if (chunk.done) break;
++              buf += decoder.decode(chunk.value, { stream: true });
++              const frames = buf.split("\n\n");
++              buf = frames.pop() ?? "";
++              for (const frame of frames) {
++                if (!frame || frame.startsWith(":")) continue;
++                const id = frame.match(/(?:^|\n)id: (\S+)/)?.[1];
++                const type = frame.match(/(?:^|\n)event: (\S+)/)?.[1];
++                const data = frame.match(/(?:^|\n)data: (.*)/)?.[1];
++                if (!type || !data || ac.signal.aborted) continue;
++                if (id) lastId = id;
++                const payload = JSON.parse(data);
++                if (payload.deviceId && payload.deviceId !== deviceId) continue;
++                setStatus((current) => applyEvent(current, deviceId, type, payload));
++              }
+             }
++          } finally {
++            reader.releaseLock();
+           }
+-          if (!closed) await new Promise((resolve) => setTimeout(resolve, 250));
++          await waitForReconnect(250, ac.signal);
+         } catch (err) {
+-          if (closed || ac.signal.aborted) return;
+-          if (alive) setError(err instanceof Error ? err : new Error(String(err)));
++          if (ac.signal.aborted) return;
++          setError(err instanceof Error ? err : new Error(String(err)));
+           const base = Math.min(1e3 * 2 ** attempt, 1e4);
+           attempt += 1;
+-          await new Promise((resolve) => setTimeout(resolve, base / 2));
++          await waitForReconnect(base / 2, ac.signal);
+         }
+       }
+     };
+     void loop();
+-    return () => {
+-      alive = false;
+-      closed = true;
+-      ac.abort();
+-    };
++    return () => ac.abort();
+   }, [client, deviceId]);
+   return { status, online: Boolean(status?.online), loading, error };
+ }
+@@ -927,7 +939,7 @@ function locationOf(value) {
+ }
+ function MapCanvas(props) {
+   const host = useRef(null);
+-  const mapRef = useRef(null);
++  const centerRef = useRef(null);
+   const positions = useRef(new globalThis.Map());
+   const followRef = useRef(props.followDeviceId);
+   const clickRef = useRef(props.onMarkerClick);
+@@ -942,18 +954,34 @@ function MapCanvas(props) {
+   useEffect3(() => {
+     const node = host.current;
+     if (!node) return;
+-    let cancelled = false;
+     let map = null;
+     const roots = [];
+-    const timers = [];
++    let timer;
++    let removeZoomListeners;
+     const ac = new AbortController();
+     void (async () => {
+       const loaded = await import("leaflet");
+       const L = loaded.default ?? loaded;
+-      if (cancelled) return;
++      if (ac.signal.aborted) return;
+       const created = L.map(node, { zoomControl: true }).setView([-38.0055, -57.5426], 13);
+       map = created;
+-      mapRef.current = created;
++      let zooming = false;
++      let pendingCenter;
++      const center = (point) => {
++        if (zooming) pendingCenter = point;
++        else created.panTo(point);
++      };
++      const onZoomStart = () => { zooming = true; };
++      const onZoomEnd = () => {
++        zooming = false;
++        if (!pendingCenter) return;
++        const point = pendingCenter;
++        pendingCenter = undefined;
++        center(point);
++      };
++      created.on("zoomstart", onZoomStart).on("zoomend", onZoomEnd);
++      removeZoomListeners = () => created.off("zoomstart", onZoomStart).off("zoomend", onZoomEnd);
++      centerRef.current = center;
+       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+       }).addTo(created);
+@@ -982,53 +1010,56 @@ function MapCanvas(props) {
+         } else {
+           marker.setLatLng([point.lat, point.lon]);
+         }
+-        positions.current.set(device.deviceId, [point.lat, point.lon]);
+-        if (followRef.current === device.deviceId) created.panTo([point.lat, point.lon]);
++        const previous = positions.current.get(device.deviceId);
++        const next = [point.lat, point.lon];
++        positions.current.set(device.deviceId, next);
++        if (followRef.current === device.deviceId &&
++            (!previous || previous[0] !== next[0] || previous[1] !== next[1])) center(next);
+       };
+       const refresh = async () => {
+         for (const device of selected) {
+           try {
+             const status = await client.json(
+-              `/v1/embed/devices/${device.deviceId}/status`
++              `/v1/embed/devices/${device.deviceId}/status`, { signal: ac.signal }
+             );
+-            if (cancelled) return;
++            if (ac.signal.aborted) return;
+             const point = locationOf(status.dps.location?.value);
+             if (point) place(device, point);
+             if (!props.showTrail || device.productId === "ob.beacon.scanner") continue;
+             const from = new Date(Date.now() - (props.trailMinutes ?? 30) * 6e4).toISOString();
+             const history = await client.json(
+-              `/v1/embed/devices/${device.deviceId}/history?dp=location&from=${encodeURIComponent(from)}&limit=200`
++              `/v1/embed/devices/${device.deviceId}/history?dp=location&from=${encodeURIComponent(from)}&limit=200`, { signal: ac.signal }
+             );
+             const coords = history.items.map((item) => locationOf(item.value)).filter((item) => Boolean(item)).map((item) => [item.lat, item.lon]);
+-            if (!coords.length || cancelled) continue;
++            if (!coords.length || ac.signal.aborted) continue;
+             const line = lines.get(device.deviceId);
+             if (line) line.setLatLngs(coords);
+             else lines.set(device.deviceId, L.polyline(coords, { color: "#0b6e4f", weight: 3 }).addTo(created));
+           } catch {
+-            if (cancelled) return;
++            if (ac.signal.aborted) return;
+           }
+         }
+       };
+-      await refresh();
+-      if (cancelled) return;
+-      const timer = setInterval(() => {
+-        void refresh().catch(() => void 0);
+-      }, 5e3);
+-      timers.push(timer);
++      const poll = async () => {
++        await refresh();
++        if (!ac.signal.aborted) timer = setTimeout(poll, 5e3);
++      };
++      await poll();
+     })();
+     return () => {
+-      cancelled = true;
++      centerRef.current = null;
++      positions.current.clear();
+       ac.abort();
+-      for (const timer of timers) clearInterval(timer);
++      clearTimeout(timer);
+       for (const root of roots) queueMicrotask(() => root.unmount());
++      removeZoomListeners?.();
+       map?.remove();
+-      mapRef.current = null;
+     };
+   }, [client, ids, props.showTrail, props.trailMinutes, props.zones]);
+   useEffect3(() => {
+     const point = props.followDeviceId ? positions.current.get(props.followDeviceId) : void 0;
+-    if (point) mapRef.current?.panTo(point);
+-  }, [props.followDeviceId]);
++    if (point) centerRef.current?.(point);
++  }, [props.followDeviceId, props.recenterKey]);
+   return /* @__PURE__ */ jsx2("div", { ref: host, className: "ob-map", style: { height: props.height ?? 420 } });
+ }
+ 
+@@ -1086,6 +1117,7 @@ function DeviceCard({ device, status }) {
+ function DeviceMap({
+   deviceIds,
+   followDeviceId,
++  recenterKey,
+   showTrail,
+   trailMinutes = 30,
+   height = 420,
+@@ -1098,6 +1130,7 @@ function DeviceMap({
+     {
+       deviceIds,
+       followDeviceId,
++      recenterKey,
+       showTrail,
+       trailMinutes,
+       height,

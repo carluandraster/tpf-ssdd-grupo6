@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useId, useState } from 'react';
 import { api, json, message, resourceId } from '../lib/api';
 import { expiration } from '../lib/format';
 import { useResource } from '../lib/use-resource';
@@ -115,11 +115,16 @@ export function SharesCard({
     </section>
   );
 }
-function localDate(value?: string | null) {
-  if (!value) return '';
-  const date = new Date(value);
-  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-  return date.toISOString().slice(0, 16);
+function remainingDuration(value?: string | null) {
+  const remainingMinutes = value
+    ? Math.ceil((Date.parse(value) - Date.now()) / 60000)
+    : 60;
+  const totalMinutes = remainingMinutes > 0 ? remainingMinutes : 60;
+  return {
+    days: Math.floor(totalMinutes / 1440),
+    hours: Math.floor((totalMinutes % 1440) / 60),
+    minutes: totalMinutes % 60,
+  };
 }
 export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }) {
   const { token } = useSession();
@@ -131,15 +136,42 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [expirationMode, setExpirationMode] = useState<'never' | 'duration'>('never');
+  const [expirationDirty, setExpirationDirty] = useState(false);
+  const duration = remainingDuration(editing?.expiresAt);
+  const roleHintId = useId();
+  const expirationHintId = useId();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
     setSuccess('');
     const form = new FormData(event.currentTarget);
-    const raw = String(form.get('expiresAt') || '');
-    if (raw && Date.parse(raw) <= Date.now()) {
-      setError('Elegí una fecha de vencimiento futura.');
-      return;
+    let expiresAt: string | null | undefined;
+    if (editing && !expirationDirty) {
+      expiresAt = undefined;
+    } else if (expirationMode === 'never') {
+      expiresAt = null;
+    } else {
+      const values = ['days', 'hours', 'minutes'].map((field) =>
+        String(form.get(field) ?? ''),
+      );
+      const [days, hours, minutes] = values.map(Number);
+      if (
+        values.some((value) => !/^\d+$/.test(value)) ||
+        ![days, hours, minutes].every(Number.isSafeInteger) ||
+        hours > 23 ||
+        minutes > 59
+      ) {
+        setError('Ingresá días, horas y minutos válidos.');
+        return;
+      }
+      const durationMinutes = days * 1440 + hours * 60 + minutes;
+      const expirationTime = Date.now() + durationMinutes * 60000;
+      if (!durationMinutes || !Number.isFinite(expirationTime) || expirationTime > 8.64e15) {
+        setError('Elegí una duración mayor a cero y válida.');
+        return;
+      }
+      expiresAt = new Date(expirationTime).toISOString();
     }
     setBusy(true);
     try {
@@ -149,10 +181,12 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
         json(editing ? 'PATCH' : 'POST', {
           ...(editing ? {} : { targetEmail: String(form.get('email')).trim() }),
           role: form.get('role'),
-          expiresAt: raw ? new Date(raw).toISOString() : null,
+          ...(expiresAt === undefined ? {} : { expiresAt }),
         }),
       );
       setEditing(null);
+      setExpirationMode('never');
+      setExpirationDirty(false);
       setFormKey((key) => key + 1);
       shares.reload();
       setSuccess('Acceso guardado.');
@@ -171,6 +205,8 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
       await api(`${path}/${resourceId(revoking.id)}`, token, json('DELETE'));
       setRevoking(null);
       setEditing(null);
+      setExpirationMode('never');
+      setExpirationDirty(false);
       shares.reload();
       setSuccess('Acceso revocado.');
     } catch (error) {
@@ -196,6 +232,8 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
             edit={(share) => {
               if (!busy) {
                 setEditing(share);
+                setExpirationMode(share.expiresAt ? 'duration' : 'never');
+                setExpirationDirty(false);
                 setRevoking(null);
                 setError('');
                 setSuccess('');
@@ -208,6 +246,7 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
         key={`${editing?.id || 'new'}-${formKey}`}
         onSubmit={submit}
         className="form-stack share-form"
+        aria-busy={busy}
       >
         <h3>
           {editing
@@ -221,22 +260,82 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
               <input name="email" type="email" required placeholder="persona@ejemplo.com" />
             </label>
           )}
-          <label>
-            Permiso
-            <select name="role" defaultValue={editing?.role || 'viewer'}>
-              <option value="viewer">Solo lectura · ver ubicación y estado</option>
-              <option value="caregiver">Cuidador · ver y enviar comandos</option>
-            </select>
-          </label>
-          <label>
-            Vencimiento <span className="optional">(opcional)</span>
-            <input
-              type="datetime-local"
-              name="expiresAt"
-              defaultValue={localDate(editing?.expiresAt)}
-            />
-            <span className="field-hint">Tu hora local. Vacío significa sin vencimiento.</span>
-          </label>
+          <div className="form-field">
+            <label>
+              Permiso
+              <select name="role" defaultValue={editing?.role || 'viewer'} aria-describedby={roleHintId}>
+                <option value="viewer">{roleLabel.viewer}</option>
+                <option value="caregiver">{roleLabel.caregiver}</option>
+              </select>
+            </label>
+            <p className="field-hint" id={roleHintId}>
+              El observador ve la ubicación y el estado. El cuidador también puede enviar comandos.
+            </p>
+          </div>
+          <div className="form-field">
+            <label>
+              Vencimiento
+              <select
+                name="expirationMode"
+                value={expirationMode}
+                aria-describedby={expirationHintId}
+                onChange={(event) => {
+                  setExpirationMode(event.target.value as 'never' | 'duration');
+                  setExpirationDirty(true);
+                }}
+              >
+                <option value="never">Sin vencimiento</option>
+                <option value="duration">Vence en…</option>
+              </select>
+            </label>
+            {expirationMode === 'duration' && (
+              <div className="share-duration">
+                <label>
+                  Días
+                  <input
+                    name="days"
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    defaultValue={duration.days}
+                    onChange={() => setExpirationDirty(true)}
+                  />
+                </label>
+                <label>
+                  Horas
+                  <input
+                    name="hours"
+                    type="number"
+                    min="0"
+                    max="23"
+                    step="1"
+                    required
+                    defaultValue={duration.hours}
+                    onChange={() => setExpirationDirty(true)}
+                  />
+                </label>
+                <label>
+                  Minutos
+                  <input
+                    name="minutes"
+                    type="number"
+                    min="0"
+                    max="59"
+                    step="1"
+                    required
+                    defaultValue={duration.minutes}
+                    onChange={() => setExpirationDirty(true)}
+                  />
+                </label>
+              </div>
+            )}
+            <p className="field-hint" id={expirationHintId}>
+              {expirationMode === 'duration'
+                ? 'El tiempo empieza a contar cuando guardás. Indicá al menos 1 minuto.'
+                : 'El acceso seguirá vigente hasta que lo revoques.'}
+            </p>
+          </div>
         </fieldset>
         <div className="modal-actions">
           {editing && (
@@ -246,6 +345,8 @@ export function ManageShares({ pet, onClose }: { pet: Pet; onClose: () => void }
               disabled={busy}
               onClick={() => {
                 setEditing(null);
+                setExpirationMode('never');
+                setExpirationDirty(false);
                 setRevoking(null);
               }}
             >

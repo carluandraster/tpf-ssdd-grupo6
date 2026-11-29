@@ -26,26 +26,35 @@ export class SharingService {
     private readonly userRepo: IUserRepository,
   ) {}
 
-  async resolveEffectiveRole(
+  async resolveEffectiveAccess(
     userId: string,
     petId: string,
     now: Date = new Date(),
-  ): Promise<PetRole | null> {
+  ): Promise<{ role: PetRole; expiresAt: Date | null } | null> {
     const pet = await this.petRepo.findById(petId);
     if (!pet) {
       return null;
     }
 
     if (pet.ownerId === userId) {
-      return PetRole.OWNER;
+      return { role: PetRole.OWNER, expiresAt: null };
     }
 
-    const activeShare = await this.sharingRepo.findActiveByPetAndUser(petId, userId, now);
-    if (!activeShare || !activeShare.isActiveAt(now)) {
+    const share = await this.sharingRepo.findActiveByPetAndUser(petId, userId, now);
+    if (!share || !share.isActiveAt(now)) {
       return null;
     }
 
-    return activeShare.role as unknown as PetRole;
+    return { role: share.role as unknown as PetRole, expiresAt: share.expiresAt };
+  }
+
+  async resolveEffectiveRole(
+    userId: string,
+    petId: string,
+    now: Date = new Date(),
+  ): Promise<PetRole | null> {
+    const access = await this.resolveEffectiveAccess(userId, petId, now);
+    return access?.role ?? null;
   }
 
   async assertPermission(
@@ -160,15 +169,17 @@ export class SharingService {
         ? this.parseFutureExpiration(dto.expiresAt, now)
         : existing.expiresAt;
 
-    const updated = await this.sharingRepo.save({
-      id: existing.id,
-      petId: existing.petId,
-      userId: existing.userId,
+    const updated = await this.sharingRepo.updateIfNotRevoked(existing.id, petId, {
       role: dto.role ?? existing.role,
       expiresAt: nextExpiresAt,
-      revoked: false,
-      revokedAt: null,
     });
+    if (!updated) {
+      throw new ProblemException({
+        status: HttpStatus.NOT_FOUND,
+        code: 'SHARE_NOT_FOUND',
+        detail: 'El acceso compartido solicitado no existe o ya fue revocado.',
+      });
+    }
 
     return this.toShareResponse(updated);
   }

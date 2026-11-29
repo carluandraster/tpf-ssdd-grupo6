@@ -42,16 +42,23 @@ jobs:
         env:
           DB_PASSWORD: ${{ secrets.SDTP_POSTGRES_PASSWORD }}
           JWT_KEY: ${{ secrets.SDTP_JWT_SECRET }}
+          OVENBIRD_ID: ${{ secrets.SDTP_OVENBIRD_CLIENT_ID }}
+          OVENBIRD_SECRET: ${{ secrets.SDTP_OVENBIRD_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           test -n "$DB_PASSWORD"
           test -n "$JWT_KEY"
+          test -n "$OVENBIRD_ID"
+          test -n "$OVENBIRD_SECRET"
           umask 077
           {
             printf 'POSTGRES_DB=sdtp\nPOSTGRES_USER=sdtp\n'
             printf 'POSTGRES_PASSWORD=%s\n' "$DB_PASSWORD"
             printf 'JWT_SECRET=%s\n' "$JWT_KEY"
             printf 'JWT_EXPIRES_IN_S=3600\n'
+            printf 'OVENBIRD_URL=https://iotplatform.ovenbirdconsulting.com.ar\n'
+            printf 'OVENBIRD_CLIENT_ID=%s\n' "$OVENBIRD_ID"
+            printf 'OVENBIRD_CLIENT_SECRET=%s\n' "$OVENBIRD_SECRET"
             printf 'APP_BIND_IP=0.0.0.0\nAPP_PORT=3000\n'
             printf 'APP_PUBLIC_ORIGIN=http://10.2.111.80:3000\n'
           } > /var/www/app/.env

@@ -37,7 +37,7 @@ export type Capabilities = { apiVersion: string; variants: string[] };
 export const roleLabel: Record<Role, string> = {
   owner: 'Propietario',
   caregiver: 'Cuidador',
-  viewer: 'Solo lectura',
+  viewer: 'Observador',
 };
 export const speciesLabel: Record<string, string> = {
   dog: 'Perro',

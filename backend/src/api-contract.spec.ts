@@ -31,9 +31,10 @@ import { SharingService } from './sharing/sharing.service';
 describe('API Contract & Variante sharing-roles (HTTP)', () => {
   let app: INestApplication;
   let ovenbirdMock: jest.Mocked<IOvenbirdGateway>;
+  let stores: ReturnType<typeof appSetupTestHelpers>;
 
   beforeEach(async () => {
-    const stores = appSetupTestHelpers();
+    stores = appSetupTestHelpers();
     const now = Date.now();
     ovenbirdMock = {
       createPairingCode: jest.fn(async () => ({
@@ -58,9 +59,9 @@ describe('API Contract & Variante sharing-roles (HTTP)', () => {
         lastSeenAt: new Date(now - 5_000),
         createdAt: new Date(now + 1_000),
       })),
-      createEmbedToken: jest.fn(async (_deviceIds: string[], _ttlS: number) => ({
+      createEmbedToken: jest.fn(async (_deviceIds: string[], ttlS: number) => ({
         token: 'ob_embed_signed_token',
-        expiresAt: new Date(now + 900_000),
+        expiresAt: new Date(Date.now() + ttlS * 1000),
       })),
       sendCommand: jest.fn(async (deviceId: string, dp: string, value: number) => ({
         commandId: `cmd_${randomUUID().slice(0, 8)}`,
@@ -112,6 +113,94 @@ describe('API Contract & Variante sharing-roles (HTTP)', () => {
     await app.init();
   });
 
+  it('aplica la vigencia y el alcance de embed-token para cada selector HTTP', async () => {
+    const http = request(app.getHttpServer());
+    async function register(name: string) {
+      const email = `${name}@example.test`;
+      const res = await http.post('/api/v1/auth/register')
+        .send({ email, name, password: 'Password123' })
+        .expect(201);
+      return { email, auth: `Bearer ${res.body.accessToken}` };
+    }
+    async function createLinkedPet(auth: string, deviceId: string) {
+      const res = await http.post('/api/v1/pets')
+        .set('Authorization', auth)
+        .send({ name: deviceId, species: 'dog' })
+        .expect(201);
+      const petId: string = res.body.id;
+      await stores.petRepo.update(petId, { deviceId });
+      return petId;
+    }
+    function embed(auth: string, body: object) {
+      return http.post('/api/v1/embed-token').set('Authorization', auth).send(body);
+    }
+
+    const owner = await register('propietario');
+    const guest = await register('invitado');
+    const outsider = await register('ajeno');
+    const sharedPet = await createLinkedPet(owner.auth, 'dev_shared');
+    const privatePet = await createLinkedPet(owner.auth, 'dev_private');
+    await createLinkedPet(guest.auth, 'dev_own');
+    const secondSharedPet = await createLinkedPet(owner.auth, 'dev_second');
+    const expiresAt = new Date(Date.now() + 55_000).toISOString();
+    const share = await http.post(`/api/v1/pets/${sharedPet}/shares`)
+      .set('Authorization', owner.auth)
+      .send({ targetEmail: guest.email, role: 'caregiver', expiresAt })
+      .expect(201);
+    const sharePath = `/api/v1/pets/${sharedPet}/shares/${share.body.id}`;
+    await http.post(`/api/v1/pets/${secondSharedPet}/shares`)
+      .set('Authorization', owner.auth)
+      .send({ targetEmail: guest.email, role: 'viewer' })
+      .expect(201);
+
+    await embed(owner.auth, { petId: sharedPet, ttlS: 3600 }).expect(200);
+    expect(ovenbirdMock.createEmbedToken).toHaveBeenLastCalledWith(['dev_shared'], 3600);
+    const short = await embed(guest.auth, { petId: sharedPet, ttlS: 3600 }).expect(200);
+    expect(short.headers['cache-control']).toBe('no-store');
+    expect(Date.parse(short.body.expiresAt)).toBeLessThanOrEqual(Date.parse(expiresAt));
+    const shortTtl = ovenbirdMock.createEmbedToken.mock.lastCall![1];
+    expect(shortTtl).toBeGreaterThanOrEqual(30);
+    expect(shortTtl).toBeLessThan(60);
+
+    await embed(guest.auth, { deviceIds: ['dev_second'], ttlS: 3600 }).expect(200);
+    expect(ovenbirdMock.createEmbedToken).toHaveBeenLastCalledWith(['dev_second'], 60);
+    const mixed = await embed(guest.auth, {
+      deviceIds: ['dev_own', 'dev_shared', 'dev_second', 'dev_own'], ttlS: 3600,
+    }).expect(200);
+    expect(ovenbirdMock.createEmbedToken.mock.lastCall![0]).toEqual([
+      'dev_own', 'dev_shared', 'dev_second',
+    ]);
+    expect(Date.parse(mixed.body.expiresAt)).toBeLessThanOrEqual(Date.parse(expiresAt));
+    const all = await embed(guest.auth, {}).expect(200);
+    expect(ovenbirdMock.createEmbedToken.mock.lastCall![0].sort()).toEqual([
+      'dev_own', 'dev_second', 'dev_shared',
+    ]);
+    expect(Date.parse(all.body.expiresAt)).toBeLessThanOrEqual(Date.parse(expiresAt));
+
+    ovenbirdMock.createEmbedToken.mockClear();
+    const foreign = await embed(guest.auth, { deviceIds: ['dev_own', 'dev_private'] }).expect(403);
+    expect(foreign.body.code).toBe('FORBIDDEN_DEVICE');
+    const mismatched = await embed(owner.auth, {
+      petId: sharedPet, deviceIds: ['dev_private'],
+    }).expect(403);
+    expect(mismatched.body.code).toBe('FORBIDDEN_DEVICE');
+    const hidden = await embed(guest.auth, { petId: privatePet }).expect(404);
+    expect(hidden.body.code).toBe('PET_NOT_FOUND');
+    const none = await embed(outsider.auth, {}).expect(409);
+    expect(none.body.code).toBe('NO_LINKED_DEVICES');
+
+    await http.patch(sharePath).set('Authorization', owner.auth)
+      .send({ expiresAt: new Date(Date.now() + 20_000).toISOString() })
+      .expect(200);
+    const tooShort = await embed(guest.auth, { petId: sharedPet }).expect(403);
+    expect(tooShort.body.code).toBe('FORBIDDEN_DEVICE');
+    const storedShare = await stores.sharingRepo.findById(share.body.id);
+    storedShare!.expiresAt = new Date(Date.now() - 1);
+    const expired = await embed(guest.auth, { petId: sharedPet }).expect(404);
+    expect(expired.body.code).toBe('PET_NOT_FOUND');
+    expect(ovenbirdMock.createEmbedToken).not.toHaveBeenCalled();
+  });
+
   afterEach(async () => {
     await app.close();
   });
@@ -131,6 +220,26 @@ describe('API Contract & Variante sharing-roles (HTTP)', () => {
     expect(swagger.body.paths['/api/v1/pets/{petId}/commands'].post['x-variant']).toBe(
       'sharing-roles',
     );
+    expect(swagger.body.components.schemas.ProblemDetailsDTO).toBeDefined();
+    expect(
+      swagger.body.paths['/api/v1/auth/register'].post.responses['409'].content[
+        'application/problem+json'
+      ].schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
+    expect(
+      swagger.body.paths['/api/v1/pets/{petId}/commands'].post.responses['403'].content[
+        'application/problem+json'
+      ].schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
+    expect(
+      swagger.body.paths['/api/v1/pets/{petId}/commands'].post.responses['429'].headers[
+        'Retry-After'
+      ],
+    ).toBeDefined();
+    expect(
+      swagger.body.paths['/api/health'].get.responses['503'].content['application/problem+json']
+        .schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
   });
 
   it('ejecuta flujo completo interoperable y de variante sharing-roles con RFC 9457', async () => {
@@ -194,6 +303,57 @@ describe('API Contract & Variante sharing-roles (HTTP)', () => {
       .expect(201);
     const petId = petRes.body.id as string;
     expect(petRes.body.birthDate).toBe('2024-02-29');
+
+    for (const { body, field } of [
+      { body: { name: '   ', species: 'dog' }, field: 'name' },
+      { body: { name: 'Toby', species: '   ' }, field: 'species' },
+      { body: { name: 'Toby', species: 'dog', photoUrl: 'javascript:alert(1)' }, field: 'photoUrl' },
+    ]) {
+      const invalid = await http
+        .post('/api/v1/pets')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send(body)
+        .expect(400);
+      expect(invalid.body.code).toBe('VALIDATION_ERROR');
+      expect(invalid.body.errors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ field }),
+      ]));
+    }
+
+    for (const { body, field } of [
+      { body: { name: null }, field: 'name' },
+      { body: { species: null }, field: 'species' },
+      { body: { name: '   ' }, field: 'name' },
+      { body: { species: '   ' }, field: 'species' },
+      { body: { photoUrl: 'ftp://ejemplo.com/foto.jpg' }, field: 'photoUrl' },
+    ]) {
+      const invalid = await http
+        .patch(`/api/v1/pets/${petId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send(body)
+        .expect(400);
+      expect(invalid.body.code).toBe('VALIDATION_ERROR');
+      expect(invalid.body.errors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ field }),
+      ]));
+    }
+
+    const normalized = await http
+      .patch(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: '  Toby  ', photoUrl: 'https://ejemplo.com/foto.jpg' })
+      .expect(200);
+    expect(normalized.body.name).toBe('Toby');
+    expect(normalized.body.photoUrl).toBe('https://ejemplo.com/foto.jpg');
+
+    const cleared = await http
+      .patch(`/api/v1/pets/${petId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ breed: null, birthDate: null, photoUrl: null })
+      .expect(200);
+    expect(cleared.body.breed).toBeNull();
+    expect(cleared.body.birthDate).toBeNull();
+    expect(cleared.body.photoUrl).toBeNull();
 
     // PATCH también rechaza fechas imposibles
     await http

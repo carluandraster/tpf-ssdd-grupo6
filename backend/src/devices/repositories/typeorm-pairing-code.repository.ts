@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThanOrEqual, Repository } from 'typeorm';
+import { LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { isUuid } from '../../common/utils/uuid.util';
 import { PairingCodeEntity } from '../entities/pairing-code.entity';
 import {
@@ -36,5 +36,16 @@ export class TypeOrmPairingCodeRepository implements IPairingCodeRepository {
       },
       order: { createdAt: 'DESC' },
     });
+  }
+
+  async findUserIdsCoveringDeviceTime(deviceCreatedAt: Date, skewMs: number): Promise<string[]> {
+    const codes = await this.repo.find({
+      select: { userId: true },
+      where: {
+        createdAt: LessThanOrEqual(new Date(deviceCreatedAt.getTime() + skewMs)),
+        expiresAt: MoreThanOrEqual(deviceCreatedAt),
+      },
+    });
+    return [...new Set(codes.map((code) => code.userId))];
   }
 }

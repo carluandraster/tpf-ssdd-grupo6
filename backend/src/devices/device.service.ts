@@ -25,8 +25,17 @@ import { PairingCodeEntity } from './entities/pairing-code.entity';
 import { IPairingCodeRepository } from './repositories/pairing-code.repository.interface';
 
 const DEFAULT_EMBED_TTL_S = 900;
+const MAX_SHARED_EMBED_TTL_S = 60;
+const MIN_EMBED_TTL_S = 30;
 const MAX_EMBED_DEVICES = 50;
 const PAIRING_CLOCK_SKEW_MS = 30_000;
+
+interface EmbedTarget {
+  petId: string;
+  deviceId: string;
+  role: PetRole;
+  expiresAt: Date | null;
+}
 
 @Injectable()
 export class DeviceService {
@@ -88,7 +97,10 @@ export class DeviceService {
         continue;
       }
 
-      if (this.appearedWithinPairingWindows(device.createdAt, userActiveCodes)) {
+      if (
+        this.appearedWithinPairingWindows(device.createdAt, userActiveCodes) &&
+        (await this.pairedUnderOnlyUser(device.createdAt, userId))
+      ) {
         visible.push(this.toDeviceDto(device, null));
       }
     }
@@ -144,7 +156,10 @@ export class DeviceService {
 
     const device = await this.ovenbirdGateway.getDevice(deviceId);
     const userActiveCodes = await this.pairingRepo.findActiveByUser(userId, now);
-    if (!this.appearedWithinPairingWindows(device.createdAt, userActiveCodes)) {
+    if (
+      !this.appearedWithinPairingWindows(device.createdAt, userActiveCodes) ||
+      !(await this.pairedUnderOnlyUser(device.createdAt, userId))
+    ) {
       throw new ProblemException({
         status: HttpStatus.NOT_FOUND,
         code: 'DEVICE_NOT_FOUND',
@@ -173,69 +188,100 @@ export class DeviceService {
     userId: string,
     dto: EmbedTokenRequestDTO,
   ): Promise<EmbedTokenDTO> {
-    const now = new Date();
-    let targetDeviceIds: string[];
+    const requestedIds = [...new Set(dto.deviceIds)];
+    const targets = dto.petId
+      ? [await this.embedTargetForPet(userId, dto.petId, requestedIds)]
+      : await this.embedTargetsForDevices(userId, requestedIds);
 
-    if (dto.petId) {
-      const role = await this.sharingService.resolveEffectiveRole(userId, dto.petId, now);
-      if (!role) {
-        throw new ProblemException({
-          status: HttpStatus.NOT_FOUND,
-          code: 'PET_NOT_FOUND',
-          detail: 'La mascota solicitada no existe o no tienes acceso vigente.',
-        });
+    const issuedForSharedPet = targets.some(({ role }) => role !== PetRole.OWNER);
+    const permissionDeadline = Math.min(
+      ...targets.map(({ expiresAt }) => expiresAt?.getTime() ?? Infinity),
+    );
+    let ttlS = dto.ttlS ?? DEFAULT_EMBED_TTL_S;
+    if (issuedForSharedPet) {
+      const remainingS = Math.floor((permissionDeadline - Date.now()) / 1000);
+      if (remainingS < MIN_EMBED_TTL_S) {
+        throw this.embedForbidden(
+          'El permiso restante es insuficiente para emitir un token de seguimiento.',
+        );
       }
-
-      const pet = await this.petRepo.findById(dto.petId);
-      if (!pet) {
-        throw new ProblemException({
-          status: HttpStatus.NOT_FOUND,
-          code: 'PET_NOT_FOUND',
-          detail: 'La mascota solicitada no existe o no tienes acceso vigente.',
-        });
-      }
-
-      if (!pet.deviceId) {
-        throw new ProblemException({
-          status: HttpStatus.CONFLICT,
-          code: 'NO_LINKED_DEVICES',
-          detail: 'La mascota indicada no posee un dispositivo vinculado.',
-        });
-      }
-
-      if (dto.deviceIds && dto.deviceIds.length > 0) {
-        const allMatchPet = dto.deviceIds.every((id) => id === pet.deviceId);
-        if (!allMatchPet) {
-          throw new ProblemException({
-            status: HttpStatus.FORBIDDEN,
-            code: 'FORBIDDEN_DEVICE',
-            detail: 'Alguno de los dispositivos solicitados no pertenece a la mascota autorizada.',
-          });
-        }
-      }
-
-      targetDeviceIds = [pet.deviceId];
-    } else {
-      const authorizedDeviceIds = await this.petRepo.findAccessibleDeviceIds(userId, now);
-      const authorizedSet = new Set(authorizedDeviceIds);
-
-      if (dto.deviceIds && dto.deviceIds.length > 0) {
-        const uniqueRequested = Array.from(new Set(dto.deviceIds));
-        const hasUnauthorized = uniqueRequested.some((id) => !authorizedSet.has(id));
-        if (hasUnauthorized) {
-          throw new ProblemException({
-            status: HttpStatus.FORBIDDEN,
-            code: 'FORBIDDEN_DEVICE',
-            detail: 'Alguno de los dispositivos solicitados no está autorizado para tu cuenta.',
-          });
-        }
-        targetDeviceIds = uniqueRequested;
-      } else {
-        targetDeviceIds = authorizedDeviceIds.slice(0, MAX_EMBED_DEVICES);
-      }
+      // Reserva un segundo para la emisión remota cuando la vigencia lo permite.
+      ttlS = Math.min(
+        ttlS,
+        MAX_SHARED_EMBED_TTL_S,
+        Math.max(MIN_EMBED_TTL_S, remainingS - 1),
+      );
     }
 
-    if (targetDeviceIds.length === 0) {
+    const deviceIds = targets.map(({ deviceId }) => deviceId);
+    const result = await this.ovenbirdGateway.createEmbedToken(deviceIds, ttlS);
+    const receivedAt = Date.now();
+
+    // Confirma el mismo vínculo y permiso después de la emisión remota.
+    const currentTargets = await Promise.all(targets.map(async (target) => {
+      const pet = await this.petRepo.findByDeviceId(target.deviceId);
+      return this.requireEmbedAccess(
+        userId,
+        pet?.id === target.petId ? pet.id : undefined,
+        dto.petId,
+      );
+    }));
+
+    const expiresAt = result.expiresAt.getTime();
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      throw new ProblemException({
+        status: HttpStatus.BAD_GATEWAY,
+        code: 'OVENBIRD_INVALID_EMBED_TOKEN',
+        detail: 'Ovenbird devolvió un token sin una vigencia válida.',
+      });
+    }
+
+    const currentDeadline = Math.min(
+      permissionDeadline,
+      ...currentTargets.map((access) => access.expiresAt?.getTime() ?? Infinity),
+    );
+    const hasSharedPet =
+      issuedForSharedPet || currentTargets.some(({ role }) => role !== PetRole.OWNER);
+    const sharedTtlDeadline = receivedAt + Math.min(ttlS, MAX_SHARED_EMBED_TTL_S) * 1000;
+    if (expiresAt > currentDeadline || (hasSharedPet && expiresAt > sharedTtlDeadline)) {
+      throw this.embedForbidden(
+        'El token emitido supera la vigencia permitida para el acceso compartido.',
+      );
+    }
+
+    return { token: result.token, expiresAt: result.expiresAt.toISOString() };
+  }
+
+  private async embedTargetForPet(
+    userId: string,
+    petId: string,
+    requestedIds: string[],
+  ): Promise<EmbedTarget> {
+    const pet = await this.petRepo.findById(petId);
+    const access = await this.requireEmbedAccess(userId, pet?.id, petId);
+    if (!pet?.deviceId) {
+      throw new ProblemException({
+        status: HttpStatus.CONFLICT,
+        code: 'NO_LINKED_DEVICES',
+        detail: 'La mascota indicada no posee un dispositivo vinculado.',
+      });
+    }
+    if (requestedIds.some((id) => id !== pet.deviceId)) {
+      throw this.embedForbidden(
+        'Alguno de los dispositivos solicitados no pertenece a la mascota autorizada.',
+      );
+    }
+    return { deviceId: pet.deviceId, ...access };
+  }
+
+  private async embedTargetsForDevices(
+    userId: string,
+    requestedIds: string[],
+  ): Promise<EmbedTarget[]> {
+    const deviceIds = requestedIds.length
+      ? requestedIds
+      : (await this.petRepo.findAccessibleDeviceIds(userId, new Date())).slice(0, MAX_EMBED_DEVICES);
+    if (!deviceIds.length) {
       throw new ProblemException({
         status: HttpStatus.CONFLICT,
         code: 'NO_LINKED_DEVICES',
@@ -243,13 +289,42 @@ export class DeviceService {
       });
     }
 
-    const ttlS = dto.ttlS ?? DEFAULT_EMBED_TTL_S;
-    const tokenResult = await this.ovenbirdGateway.createEmbedToken(targetDeviceIds, ttlS);
+    return Promise.all(deviceIds.map(async (deviceId) => {
+      const pet = await this.petRepo.findByDeviceId(deviceId);
+      const access = await this.requireEmbedAccess(userId, pet?.id);
+      return { deviceId, ...access };
+    }));
+  }
 
-    return {
-      token: tokenResult.token,
-      expiresAt: tokenResult.expiresAt.toISOString(),
-    };
+  private async requireEmbedAccess(
+    userId: string,
+    linkedPetId: string | undefined,
+    requestedPetId?: string,
+  ): Promise<Omit<EmbedTarget, 'deviceId'>> {
+    if (linkedPetId) {
+      const access = await this.sharingService.resolveEffectiveAccess(userId, linkedPetId);
+      if (access && (!access.expiresAt || access.expiresAt.getTime() > Date.now())) {
+        return { petId: linkedPetId, ...access };
+      }
+    }
+    if (requestedPetId) {
+      throw new ProblemException({
+        status: HttpStatus.NOT_FOUND,
+        code: 'PET_NOT_FOUND',
+        detail: 'La mascota solicitada no existe o no tienes acceso vigente.',
+      });
+    }
+    throw this.embedForbidden(
+      'Alguno de los dispositivos solicitados no está autorizado para tu cuenta.',
+    );
+  }
+
+  private embedForbidden(detail: string): ProblemException {
+    return new ProblemException({
+      status: HttpStatus.FORBIDDEN,
+      code: 'FORBIDDEN_DEVICE',
+      detail,
+    });
   }
 
   async sendCommand(
@@ -303,6 +378,16 @@ export class DeviceService {
     codes: PairingCodeEntity[],
   ): boolean {
     return codes.some((code) => this.isTimestampInPairingWindow(deviceCreatedAt, code));
+  }
+
+  private async pairedUnderOnlyUser(deviceCreatedAt: Date, userId: string): Promise<boolean> {
+    // También incluye códigos ya vencidos: esperar a que venza el de otra persona
+    // no debe volver atribuible un dispositivo emparejado durante ambas ventanas.
+    const matchingUserIds = await this.pairingRepo.findUserIdsCoveringDeviceTime(
+      deviceCreatedAt,
+      PAIRING_CLOCK_SKEW_MS,
+    );
+    return matchingUserIds.length === 1 && matchingUserIds[0] === userId;
   }
 
   private isTimestampInPairingWindow(timestamp: Date, code: PairingCodeEntity): boolean {

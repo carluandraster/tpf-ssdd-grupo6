@@ -6,13 +6,18 @@
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start -H 0.0.0.0",
+    "postinstall": "patch-package --error-on-fail",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.cjs",
-    "check:local": "node scripts/check-local.mjs"
+    "check:local": "node scripts/check-local.mjs",
+    "check:map": "node test/browser/map-lifecycle.cjs",
+    "check:pet-lists": "node test/browser/pet-lists.cjs",
+    "check:ui": "node test/browser/ui-responsive.cjs"
   },
   "dependencies": {
     "@ovenbird/react": "https://iotplatform.ovenbirdconsulting.com.ar/descargas/ovenbird-react-1.0.0.tgz",
     "next": "^15.5.0",
+    "patch-package": "8.0.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -20,7 +25,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
+    "playwright-core": "1.65.1",
     "typescript": "^5.6.3"
   }
 }
-

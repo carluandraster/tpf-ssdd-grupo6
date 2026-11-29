@@ -220,6 +220,26 @@ describe('API Contract & Variante sharing-roles (HTTP)', () => {
     expect(swagger.body.paths['/api/v1/pets/{petId}/commands'].post['x-variant']).toBe(
       'sharing-roles',
     );
+    expect(swagger.body.components.schemas.ProblemDetailsDTO).toBeDefined();
+    expect(
+      swagger.body.paths['/api/v1/auth/register'].post.responses['409'].content[
+        'application/problem+json'
+      ].schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
+    expect(
+      swagger.body.paths['/api/v1/pets/{petId}/commands'].post.responses['403'].content[
+        'application/problem+json'
+      ].schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
+    expect(
+      swagger.body.paths['/api/v1/pets/{petId}/commands'].post.responses['429'].headers[
+        'Retry-After'
+      ],
+    ).toBeDefined();
+    expect(
+      swagger.body.paths['/api/health'].get.responses['503'].content['application/problem+json']
+        .schema.$ref,
+    ).toBe('#/components/schemas/ProblemDetailsDTO');
   });
 
   it('ejecuta flujo completo interoperable y de variante sharing-roles con RFC 9457', async () => {

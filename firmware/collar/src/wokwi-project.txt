@@ -1,0 +1,2 @@
+RadioSim se enlaza con la unidad mediante el puente local RFC2217. Ver
+unidad/src/wokwi-project.txt para iniciar ambos simuladores y el puente.

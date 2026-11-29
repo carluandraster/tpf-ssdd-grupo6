@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "author": "Grupo 6 - Rodriguez",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 48, "left": 9.6, "attrs": {} },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz_unit",
+      "top": -36,
+      "left": -228.6,
+      "attrs": { "volume": "0.1" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_unit",
+      "top": -50,
+      "left": 240,
+      "attrs": { "color": "blue" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_unit",
+      "top": 50,
+      "left": 240,
+      "attrs": { "value": "220" }
+    }
+  ],
+  "connections": [
+    [ "esp:4", "bz_unit:2", "green", [ "h-206.36", "v-144" ] ],
+    [ "bz_unit:1", "esp:GND.1", "black", [ "v40", "h182.4", "v113.6" ] ],
+    [ "esp:13", "r_unit:1", "blue", [ "h30", "v30" ] ],
+    [ "r_unit:2", "led_unit:A", "blue", [ "v-40" ] ],
+    [ "led_unit:C", "esp:GND.1", "black", [ "v27.2", "h-322.2", "v182.4" ] ],
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ]
+  ],
+  "dependencies": {}
+}

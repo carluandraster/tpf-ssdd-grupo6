@@ -21,3 +21,6 @@ coverage/
 /.agent/
 /.agents/
 
+.env.example
+.env.example
+*.example

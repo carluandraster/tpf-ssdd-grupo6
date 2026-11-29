@@ -37,7 +37,7 @@ La comprobación usa `@ovenbird/node` y realiza una lectura de hasta un disposit
 
 ## Firmware y simulación
 
-Los proyectos PlatformIO se encuentran en `firmware/collar` (Arduino Nano ATmega328) y `firmware/unit` (WEMOS D1 R32 ESP32). Los archivos `wokwi.toml` y `diagram.json` permiten abrirlos en Wokwi. El diagrama de la unidad usa una ESP32 DevKit simulada como sustituto del chip; no reproduce el cableado real de la WEMOS. Los programas actuales solo imprimen un mensaje para verificar compilación.
+Los proyectos PlatformIO se encuentran en `firmware/collar` (Arduino Nano ATmega328) y `firmware/unidad` (WEMOS D1 R32 ESP32). Los archivos `wokwi.toml` y `diagram.json` permiten ejecutarlos en Wokwi. El diagrama de la unidad usa una ESP32 DevKit simulada como sustituto del chip; no reproduce el cableado real de la WEMOS. Para iniciar ambos diagramas y conectar collar y unidad mediante RadioSim, sigue la [guía del firmware](firmware/README.md).
 
 El contenedor `firmware-tools` es opcional y se ejecuta como tarea puntual:
 
@@ -46,7 +46,7 @@ docker compose run --rm firmware-tools pio run --project-dir collar
 docker compose run --rm firmware-tools pio run --project-dir unit
 ```
 
-Wokwi CLI requiere un token personal en `WOKWI_CLI_TOKEN` y ejecuta la simulación en la nube. Una vez compilado un proyecto, se puede probar con `docker compose run --rm firmware-tools wokwi-cli collar` o `... wokwi-cli unit`. Wokwi no reemplaza la prueba física de BLE; el simulador `lora-unit --chaos` de la cátedra se añadirá cuando esté disponible.
+Wokwi CLI requiere un token personal en `WOKWI_CLI_TOKEN` y ejecuta la simulación en la nube. Una vez compilado un proyecto, se puede probar con `docker compose run --rm firmware-tools wokwi-cli collar` o `... wokwi-cli unit`. Wokwi no reemplaza la prueba física de BLE.
 
 ## Estructura y próximos contratos
 
@@ -55,4 +55,3 @@ Wokwi CLI requiere un token personal en `WOKWI_CLI_TOKEN` y ejecuta la simulaci�
 - `firmware`: collar, unidad, código compartido y configuración de simulación.
 - `docs/contracts`: referencia al acuerdo vigente entre grupos y extensión `sharing-roles`.
 - `.github/workflows/ci.yml`: comprueba compilación de frontend, backend y firmware, además de validar Compose. No despliega a Proxmox.
-

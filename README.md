@@ -19,7 +19,7 @@ Para detener el entorno: `docker compose down`. El volumen de PostgreSQL se cons
 
 ## Despliegue de la rama `local`
 
-Cada push a `local` ejecuta `.github/workflows/deploy.yml` en el runner del servidor. El workflow reconstruye el frontend y el backend y escribe `/var/www/app/.env` con permisos `600`. Ese archivo se regenera en cada despliegue: los valores persistentes se configuran como secretos de GitHub Actions en **Settings → Secrets and variables → Actions** del repositorio.
+Cada push a `local` ejecuta `.github/workflows/deploy.yml` en el runner del servidor. El workflow reconstruye el frontend y el backend y escribe `/var/www/app/.env` con permisos `600`. Ese archivo se regenera en cada despliegue: los secretos se configuran en **Settings → Secrets and variables → Actions** del repositorio. La elección para la demostración se guarda aparte en `/var/www/app/.demo.env` y se conserva entre despliegues.
 
 | Secreto de GitHub Actions | Uso en el servidor |
 | --- | --- |
@@ -29,6 +29,12 @@ Cada push a `local` ejecuta `.github/workflows/deploy.yml` en el runner del serv
 | `SDTP_OVENBIRD_CLIENT_SECRET` | Secreto de integración con Ovenbird. |
 
 El `clientId` y el `clientSecret` de Ovenbird se cargan en GitHub Actions, **nunca en Git**. El workflow detiene el despliegue si falta alguno. `OVENBIRD_URL` se configura con la dirección pública de la plataforma. Para que el mapa funcione desde el servidor, el proyecto de Ovenbird también debe autorizar el origen `http://10.2.111.80:3000` usado por este despliegue.
+
+El frontend envía `/api/*` mediante una ruta de Next.js que lee `BACKEND_INTERNAL_URL` al ejecutarse. El valor predeterminado es `http://backend:3001`, el backend propio de Compose. Después de compilar, cambiar esa variable y recrear el frontend permite apuntar a otro backend sin reconstruir la imagen.
+
+El backend lee `CORS_ORIGINS` al arrancar. En el servidor se configura por defecto con `http://10.2.111.80:3000`; para aceptar además el frontend de otro grupo, se agrega su origen (protocolo, IP y puerto) separado por coma. El frontend externo puede usar `http://10.2.111.80:3000/api/v1` para llegar al backend mediante el proxy.
+
+La acción manual **Intercambio demo** permite elegir `propio`, `backend_externo` o `frontend_externo` e ingresar la IPv4 privada y el puerto del otro grupo en los dos últimos casos. Solo recrea los contenedores cuya configuración cambió, sin recompilar imágenes. `propio` restaura nuestro frontend y backend. El archivo [demo-switch.yml](.github/workflows/demo-switch.yml) deberá publicarse también en `main` para que GitHub muestre **Run workflow**; al ejecutarlo, seleccionar la rama `main`. Si falla el cambio, el script intenta volver a la configuración anterior. Para mostrar el mapa desde el frontend de otro grupo, también hay que autorizar su origen en el proyecto de Ovenbird.
 
 ## Qué está conectado
 

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.cjs",
     "check:local": "node scripts/check-local.mjs",
+    "check:proxy": "node test/proxy-runtime.cjs",
     "check:map": "node test/browser/map-lifecycle.cjs",
     "check:pet-lists": "node test/browser/pet-lists.cjs",
     "check:ui": "node test/browser/ui-responsive.cjs"

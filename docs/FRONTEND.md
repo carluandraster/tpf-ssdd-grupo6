@@ -20,7 +20,7 @@ El perfil dispone la foto sobre un círculo celeste, con tres indicadores a la i
 
 ## Contrato y permisos
 
-- `NEXT_PUBLIC_API_URL` configura la API (por defecto `/api/v1`, mediante el proxy Next → Nest). Solo el SDK React se comunica con Ovenbird.
+- `NEXT_PUBLIC_API_URL` configura la API (por defecto `/api/v1`). Una ruta de Next transmite `/api/*` al origen indicado por `BACKEND_INTERNAL_URL` en tiempo de ejecución; si no está definido, usa `http://backend:3001`. El destino no se recibe desde el navegador y puede cambiarse recreando el frontend, sin recompilar. Solo el SDK React se comunica con Ovenbird.
 - La sesión conserva el Bearer y su vencimiento en `sessionStorage`, separados por URL de API. Al vencer o recibir 401 de una petición autenticada se elimina la sesión y se vuelve al login. Un login fallido no dispara ese evento.
 - Se consulta `/capabilities`. Un 404 activa únicamente las funciones base. Compartir y enviar comandos aparecen solo con `sharing-roles`.
 - Con `sharing-roles`, Mascotas recorre `/pets` de a 100 registros, conserva el rol `owner` y pagina las propias de a 12. En modo base lee directamente del servidor cada página de 12 registros. El Panel consulta `/pets` con su paginación habitual y Compartidas usa `/pets/shared`.

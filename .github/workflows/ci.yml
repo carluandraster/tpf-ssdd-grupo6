@@ -43,12 +43,16 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - run: npm run check:proxy
+        working-directory: frontend
 
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose --env-file .env.example -f compose.deploy.yaml config --quiet
+      - run: bash scripts/test-demo-switch.sh
 
   firmware:
     runs-on: ubuntu-latest

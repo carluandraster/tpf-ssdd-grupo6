@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+.demo.env
 node_modules/
 .next/
 dist/

@@ -34,8 +34,10 @@ jobs:
           set -euo pipefail
           rsync -a --delete \
             --filter='P .env' \
+            --filter='P .demo.env' \
             --exclude='.git/' \
             --exclude='.env' \
+            --exclude='.demo.env' \
             "$GITHUB_WORKSPACE/" /var/www/app/
 
       - name: Crear .env desde GitHub Secrets
@@ -60,17 +62,27 @@ jobs:
             printf 'OVENBIRD_CLIENT_ID=%s\n' "$OVENBIRD_ID"
             printf 'OVENBIRD_CLIENT_SECRET=%s\n' "$OVENBIRD_SECRET"
             printf 'APP_BIND_IP=0.0.0.0\nAPP_PORT=3000\n'
-            printf 'APP_PUBLIC_ORIGIN=http://10.2.111.80:3000\n'
+            printf 'CORS_ORIGINS=http://10.2.111.80:3000\n'
           } > /var/www/app/.env
           chmod 600 /var/www/app/.env
+
+      - name: Preparar configuración de la demostración
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ ! -f /var/www/app/.demo.env ]; then
+            printf 'BACKEND_INTERNAL_URL=http://backend:3001\nCORS_ORIGINS=http://10.2.111.80:3000\n' \
+              > /var/www/app/.demo.env
+          fi
+          chmod 600 /var/www/app/.demo.env
 
       - name: Construir y levantar
         run: |
           set -euo pipefail
           cd /var/www/app
-          docker compose --env-file .env -f compose.deploy.yaml config --quiet
-          docker compose --env-file .env -f compose.deploy.yaml build backend
-          docker compose --env-file .env -f compose.deploy.yaml build frontend
-          docker compose --env-file .env -f compose.deploy.yaml up -d --no-build --wait db backend frontend
-          curl -fsS http://127.0.0.1:3000/api/health
-          docker compose --env-file .env -f compose.deploy.yaml ps
+          docker compose --env-file .env --env-file .demo.env -f compose.deploy.yaml config --quiet
+          docker compose --env-file .env --env-file .demo.env -f compose.deploy.yaml build backend
+          docker compose --env-file .env --env-file .demo.env -f compose.deploy.yaml build frontend
+          docker compose --env-file .env --env-file .demo.env -f compose.deploy.yaml up -d --no-build --wait db backend frontend
+          curl -fsS http://127.0.0.1:3000/api/v1/capabilities >/dev/null
+          docker compose --env-file .env --env-file .demo.env -f compose.deploy.yaml ps

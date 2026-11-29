@@ -1,0 +1,55 @@
+name: Intercambio demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'Qué usar durante la demostración'
+        type: choice
+        required: true
+        default: propio
+        options:
+          - propio
+          - backend_externo
+          - frontend_externo
+      ip:
+        description: 'IPv4 del otro grupo (solo para modos externos)'
+        type: string
+        required: false
+      puerto:
+        description: 'Puerto del otro grupo (solo para modos externos)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdtp-local-deploy
+  cancel-in-progress: false
+
+jobs:
+  cambiar:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - name: Verificar rama y servidor
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Para la demostración, elegí la rama main en Run workflow.' >&2
+            exit 1
+          fi
+          test -w /var/www/app
+          test -f /var/www/app/scripts/demo-switch.sh
+          docker info >/dev/null
+
+      - name: Aplicar intercambio sin recompilar
+        env:
+          DEMO_MODE: ${{ inputs.modo }}
+          DEMO_PEER_IP: ${{ inputs.ip }}
+          DEMO_PEER_PORT: ${{ inputs.puerto }}
+        run: |
+          set -euo pipefail
+          cd /var/www/app
+          bash scripts/demo-switch.sh

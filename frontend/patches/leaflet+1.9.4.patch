@@ -1,0 +1,100 @@
+diff --git a/node_modules/leaflet/dist/leaflet-src.js b/node_modules/leaflet/dist/leaflet-src.js
+index eeb30df..e419d7c 100644
+--- a/node_modules/leaflet/dist/leaflet-src.js
++++ b/node_modules/leaflet/dist/leaflet-src.js
+@@ -3876,6 +3876,10 @@
+   		}
+ 
+   		this._stop();
++  		cancelAnimFrame(this._zoomRequest);
++  		clearTimeout(this._zoomTransitionTimer);
++  		clearTimeout(this._sizeTimer);
++  		this._animatingZoom = false;
+ 
+   		remove(this._mapPane);
+ 
+@@ -4786,7 +4790,9 @@
+   		// don't animate if the zoom origin isn't within one screen from the current center, unless forced
+   		if (options.animate !== true && !this.getSize().contains(offset)) { return false; }
+ 
+-  		requestAnimFrame(function () {
++  		cancelAnimFrame(this._zoomRequest);
++  		this._zoomRequest = requestAnimFrame(function () {
++  			this._zoomRequest = null;
+   			this
+   			    ._moveStart(true, options.noMoveStart || false)
+   			    ._animateZoom(center, zoom, true);
+@@ -4824,10 +4830,12 @@
+   		this._move(this._animateToCenter, this._animateToZoom, undefined, true);
+ 
+   		// Work around webkit not firing 'transitionend', see https://github.com/Leaflet/Leaflet/issues/3689, 2693
+-  		setTimeout(bind(this._onZoomTransitionEnd, this), 250);
++  		clearTimeout(this._zoomTransitionTimer);
++  		this._zoomTransitionTimer = setTimeout(bind(this._onZoomTransitionEnd, this), 250);
+   	},
+ 
+   	_onZoomTransitionEnd: function () {
++  		clearTimeout(this._zoomTransitionTimer);
+   		if (!this._animatingZoom) { return; }
+ 
+   		if (this._mapPane) {
+@@ -13777,6 +13785,7 @@
+   		removeClass(this._map._container, 'leaflet-grab');
+   		removeClass(this._map._container, 'leaflet-touch-drag');
+   		this._draggable.disable();
++  		cancelAnimFrame(this._inertiaRequest);
+   	},
+ 
+   	moved: function () {
+@@ -13910,7 +13919,8 @@
+   			} else {
+   				offset = map._limitOffset(offset, map.options.maxBounds);
+ 
+-  				requestAnimFrame(function () {
++  				cancelAnimFrame(this._inertiaRequest);
++  				this._inertiaRequest = requestAnimFrame(function () {
+   					map.panBy(offset, {
+   						duration: decelerationDuration,
+   						easeLinearity: ease,
+@@ -14140,6 +14150,8 @@
+ 
+   	removeHooks: function () {
+   		off(this._map._container, 'wheel', this._onWheelScroll, this);
++  		clearTimeout(this._timer);
++  		this._startTime = null;
+   	},
+ 
+   	_onWheelScroll: function (e) {
+@@ -14319,6 +14331,7 @@
+   	removeHooks: function () {
+   		removeClass(this._map._container, 'leaflet-touch-zoom');
+   		off(this._map._container, 'touchstart', this._onTouchStart, this);
++  		this._finishGesture();
+   	},
+ 
+   	_onTouchStart: function (e) {
+@@ -14387,17 +14400,18 @@
+   		preventDefault(e);
+   	},
+ 
+-  	_onTouchEnd: function () {
+-  		if (!this._moved || !this._zooming) {
+-  			this._zooming = false;
+-  			return;
+-  		}
+-
++  	_finishGesture: function () {
+   		this._zooming = false;
+   		cancelAnimFrame(this._animRequest);
+ 
+   		off(document, 'touchmove', this._onTouchMove, this);
+   		off(document, 'touchend touchcancel', this._onTouchEnd, this);
++  	},
++
++  	_onTouchEnd: function () {
++  		if (!this._zooming) { return; }
++  		this._finishGesture();
++  		if (!this._moved) { return; }
+ 
+   		// Pinch updates GridLayers' levels only when zoomSnap is off, so zoomSnap becomes noUpdate.
+   		if (this._map.options.zoomAnimation) {

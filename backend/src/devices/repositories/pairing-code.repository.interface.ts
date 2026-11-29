@@ -10,4 +10,5 @@ export interface CreatePairingCodeRecordInput {
 export interface IPairingCodeRepository {
   create(input: CreatePairingCodeRecordInput): Promise<PairingCodeEntity>;
   findActiveByUser(userId: string, now: Date): Promise<PairingCodeEntity[]>;
+  findUserIdsCoveringDeviceTime(deviceCreatedAt: Date, skewMs: number): Promise<string[]>;
 }

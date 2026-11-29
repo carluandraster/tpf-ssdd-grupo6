@@ -14,7 +14,7 @@ export function Notice({ children, error = false }: { children: ReactNode; error
 export function Loading({ label = 'Cargando…' }: { label?: string }) {
   return (
     <div className="loading" role="status">
-      <span className="spinner" />
+      <span className="spinner" aria-hidden="true" />
       {label}
     </div>
   );
@@ -36,7 +36,7 @@ export function Empty({
         <Icon name={icon} size={36} />
       </span>
       <h2>{title}</h2>
-      <p>{children}</p>
+      {children && <p>{children}</p>}
       {action}
     </div>
   );
@@ -63,7 +63,7 @@ export function Modal({
     return () => {
       dialog?.close();
       document.body.style.overflow = old;
-      previous?.focus();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
   return (

@@ -1,16 +1,27 @@
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { Empty, Loading, Notice, Pagination, PetPhoto } from '../components/ui';
 import { useSession } from '../lib/session';
 import { useResource } from '../lib/use-resource';
 import { expiration } from '../lib/format';
 import { Page, Pet, roleLabel } from '../lib/types';
+
+const PAGE_SIZE = 12;
+
 export default function Compartidas() {
   const { variants } = useSession();
   const enabled = variants.includes('sharing-roles');
   const [page, setPage] = useState(1);
-  const pets = useResource<Page<Pet>>(enabled ? `/pets/shared?page=${page}&limit=12` : null, 30000);
+  const pets = useResource<Page<Pet>>(
+    enabled ? `/pets/shared?page=${page}&limit=${PAGE_SIZE}` : null,
+    5000,
+  );
+  const total = pets.data?.meta?.total;
+  const lastPage = total === undefined ? page : Math.max(1, Math.ceil(total / PAGE_SIZE));
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
   return (
     <Layout title="Compartidas">
       <div className="page-heading">
@@ -32,7 +43,7 @@ export default function Compartidas() {
               Reintentar
             </button>
           )}
-          {pets.loading && !pets.data ? (
+          {(pets.loading && !pets.data) || page > lastPage ? (
             <Loading />
           ) : (
             pets.data && (
@@ -45,7 +56,9 @@ export default function Compartidas() {
                           <PetPhoto name={pet.name} src={pet.photoUrl} />
                           <h2>{pet.name}</h2>
                         </header>
-                        <span className="role-chip">{roleLabel[pet.role || 'viewer']}</span>
+                        <span className="role-chip">
+                          {roleLabel[pet.role === 'caregiver' ? 'caregiver' : 'viewer']}
+                        </span>
                         <p style={{ marginTop: 14 }}>
                           Compartida por {pet.ownerName || pet.ownerEmail || 'su propietario'}.
                         </p>
@@ -61,7 +74,7 @@ export default function Compartidas() {
                     Cuando alguien te dé acceso a su mascota, aparecerá acá.
                   </Empty>
                 )}
-                <Pagination page={page} total={pets.data.meta?.total || 0} onChange={setPage} />
+                <Pagination page={page} total={total ?? 0} limit={PAGE_SIZE} onChange={setPage} />
               </>
             )
           )}

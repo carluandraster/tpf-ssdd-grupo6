@@ -59,11 +59,15 @@ export function Layout({
           <Link href={preview ? '/preview' : '/'} className="brand-link">
             <Brand />
           </Link>
-          <Link href={preview ? '/login' : '/cuenta'} className="account-link">
-            <span className="account-avatar">
+          <Link
+            href={preview ? '/login' : '/cuenta'}
+            className="account-link"
+            aria-label={preview ? 'Iniciar sesión' : 'Mi cuenta'}
+          >
+            <span className="account-avatar" aria-hidden="true">
               {(preview ? 'Ana' : user?.name || 'U').slice(0, 1).toUpperCase()}
             </span>
-            <span>{preview ? 'Ana' : user?.name?.split(' ')[0] || 'Mi cuenta'}</span>
+            <span className="account-name">{preview ? 'Ana' : user?.name?.split(' ')[0] || 'Mi cuenta'}</span>
             <Icon name="chevron" size={14} />
           </Link>
         </div>
@@ -83,7 +87,7 @@ export function Layout({
           ))}
         </div>
       </nav>
-      <main id="contenido" className="container main-content">
+      <main id="contenido" className="container main-content" tabIndex={-1}>
         {preview && (
           <div className="preview-banner">
             <span>

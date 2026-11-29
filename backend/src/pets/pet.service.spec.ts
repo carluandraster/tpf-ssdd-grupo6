@@ -50,6 +50,7 @@ describe('PetService', () => {
       findNonRevokedByPetAndUser: jest.fn(),
       findByPet: jest.fn(),
       findActiveForUser: jest.fn(),
+      updateIfNotRevoked: jest.fn(),
       save: jest.fn(),
       revoke: jest.fn(),
     };

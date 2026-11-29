@@ -143,6 +143,7 @@ export default function Dispositivos() {
                   Mascota
                   <select
                     value={chosen?.id || ''}
+                    title={chosen?.name}
                     onChange={(e) => setChoice(e.target.value)}
                     disabled={busy}
                   >
@@ -201,7 +202,7 @@ export default function Dispositivos() {
           </button>
         </section>
         <section className="panel device-panel">
-          <div className="section-heading" style={{ padding: '0 0 16px' }}>
+          <div className="section-heading">
             <h2>
               <Icon name="device" />
               Tus dispositivos

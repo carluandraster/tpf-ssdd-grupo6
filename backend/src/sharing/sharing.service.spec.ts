@@ -69,6 +69,7 @@ describe('SharingService', () => {
       findByPet: jest.fn(),
       findActiveForUser: jest.fn(),
       save: jest.fn(),
+      updateIfNotRevoked: jest.fn(),
       revoke: jest.fn(),
     };
     petRepo = {
@@ -194,7 +195,9 @@ describe('SharingService', () => {
   it('actualiza y revoca shares existentes validando pertenencia a la mascota', async () => {
     petRepo.findById.mockResolvedValue(makePet());
     sharingRepo.findById.mockResolvedValue(makeShare());
-    sharingRepo.save.mockResolvedValue(makeShare({ role: ShareablePetRole.VIEWER, expiresAt: null }));
+    sharingRepo.updateIfNotRevoked.mockResolvedValue(
+      makeShare({ role: ShareablePetRole.VIEWER, expiresAt: null }),
+    );
 
     const updated = await service.updateShare(petId, shareId, ownerId, {
       role: ShareablePetRole.VIEWER,
@@ -202,6 +205,11 @@ describe('SharingService', () => {
     });
     expect(updated.role).toBe(ShareablePetRole.VIEWER);
     expect(updated.expiresAt).toBeNull();
+    expect(sharingRepo.updateIfNotRevoked).toHaveBeenCalledWith(
+      shareId,
+      petId,
+      { role: ShareablePetRole.VIEWER, expiresAt: null },
+    );
 
     await service.revokeShare(petId, shareId, ownerId);
     expect(sharingRepo.revoke).toHaveBeenCalledWith(shareId, expect.any(Date));
@@ -210,5 +218,18 @@ describe('SharingService', () => {
     await expect(service.revokeShare(petId, shareId, ownerId)).rejects.toMatchObject({
       problem: { status: HttpStatus.NOT_FOUND, code: 'SHARE_NOT_FOUND' },
     });
+  });
+
+  it('rechaza una edición si el permiso fue revocado después de leerlo', async () => {
+    petRepo.findById.mockResolvedValue(makePet());
+    sharingRepo.findById.mockResolvedValue(makeShare());
+    sharingRepo.updateIfNotRevoked.mockResolvedValue(null);
+
+    await expect(
+      service.updateShare(petId, shareId, ownerId, { role: ShareablePetRole.VIEWER }),
+    ).rejects.toMatchObject({
+      problem: { status: HttpStatus.NOT_FOUND, code: 'SHARE_NOT_FOUND' },
+    });
+    expect(sharingRepo.save).not.toHaveBeenCalled();
   });
 });

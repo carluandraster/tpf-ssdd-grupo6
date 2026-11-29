@@ -3,7 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { isUuid } from '../../common/utils/uuid.util';
 import { PetShareEntity } from '../entities/pet-share.entity';
-import { ISharingRepository, SavePetShareInput } from './sharing.repository.interface';
+import {
+  ISharingRepository,
+  SavePetShareInput,
+  UpdatePetShareInput,
+} from './sharing.repository.interface';
 
 @Injectable()
 export class TypeOrmSharingRepository implements ISharingRepository {
@@ -99,6 +103,26 @@ export class TypeOrmSharingRepository implements ISharingRepository {
       relations: { user: true },
     });
     return hydrated ?? saved;
+  }
+
+  async updateIfNotRevoked(
+    shareId: string,
+    petId: string,
+    input: UpdatePetShareInput,
+  ): Promise<PetShareEntity | null> {
+    if (!isUuid(shareId) || !isUuid(petId)) {
+      return null;
+    }
+
+    const result = await this.repo.update(
+      { id: shareId, petId, revoked: false },
+      { role: input.role, expiresAt: input.expiresAt },
+    );
+    if (result.affected !== 1) {
+      return null;
+    }
+
+    return this.findById(shareId);
   }
 
   async revoke(shareId: string, revokedAt: Date): Promise<void> {

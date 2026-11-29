@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -98,6 +99,7 @@ export class DeviceController {
 
   @Post('embed-token')
   @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary:
       'Emite un token de embebido corto de Ovenbird autorizado únicamente para los dispositivos accesibles del usuario (propios y compartidos vigentes)',

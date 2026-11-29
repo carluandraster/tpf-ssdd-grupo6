@@ -1,7 +1,7 @@
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useId, useState } from 'react';
 import { api, json, message } from '../lib/api';
 import { useSession } from '../lib/session';
 import { AuthToken } from '../lib/types';
@@ -15,6 +15,8 @@ export function AuthForm({ register = false }: { register?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [visible, setVisible] = useState(false);
+  const passwordId = useId();
+  const passwordHintId = `${passwordId}-hint`;
   useEffect(() => {
     if (ready && user && token) void router.replace('/');
   }, [ready, user, token, router]);
@@ -86,10 +88,10 @@ export function AuthForm({ register = false }: { register?: boolean }) {
                 : 'Ingresá para encontrarte con tus mascotas.'}
             </p>
             {router.query.expired && (
-              <Notice>Tu sesión venció. Ingresá de nuevo para continuar.</Notice>
+              <Notice error>Tu sesión venció. Ingresá de nuevo para continuar.</Notice>
             )}
             <Notice error>{error}</Notice>
-            <form onSubmit={submit} className="form-stack">
+            <form onSubmit={submit} className="form-stack" aria-busy={busy}>
               {register && (
                 <label>
                   Nombre
@@ -114,27 +116,34 @@ export function AuthForm({ register = false }: { register?: boolean }) {
                   disabled={busy}
                 />
               </label>
-              <label>
-                Contraseña
+              <div className="form-field">
+                <label htmlFor={passwordId}>Contraseña</label>
                 <div className="password-field">
                   <input
+                    id={passwordId}
                     name="password"
                     type={visible ? 'text' : 'password'}
                     required
                     minLength={register ? 8 : undefined}
                     autoComplete={register ? 'new-password' : 'current-password'}
-                    placeholder={register ? 'Al menos 8 caracteres' : 'Tu contraseña'}
+                    placeholder={register ? undefined : 'Tu contraseña'}
                     disabled={busy}
+                    aria-describedby={register ? passwordHintId : undefined}
                   />
                   <button
                     type="button"
                     onClick={() => setVisible(!visible)}
                     aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    aria-controls={passwordId}
+                    disabled={busy}
                   >
                     {visible ? 'Ocultar' : 'Ver'}
                   </button>
                 </div>
-              </label>
+                {register && (
+                  <p className="field-hint" id={passwordHintId}>Usá al menos 8 caracteres.</p>
+                )}
+              </div>
               {register && (
                 <label>
                   Teléfono <span className="optional">(opcional)</span>

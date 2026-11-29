@@ -1,0 +1,116 @@
+# Auditoría de interoperabilidad del Grupo 6
+
+28 de noviembre de 2026. Rama `frontend-improvements`, base `7893534` más cambios locales de las correcciones 1–5. Se contrastó el código de esta rama con la [especificación vigente](interfaces/ESPECIFICACION_INTEROPERABILIDAD_COMPLETA.md), la [extensión del Grupo 6](contracts/README.md), la [consigna](TP%20FINAL%20CONSIGNA%20v1.4.pdf) y el [perfil BLE v1 de Ovenbird](https://iotplatform.ovenbirdconsulting.com.ar/plataforma/ble). Los demás documentos de `docs/interfaces` están deprecados según [AGENTS.md](../AGENTS.md).
+
+## Interfaz 2 · API REST común
+
+Las rutas de la tabla son relativas a `/api/v1`. Toda operación marcada **B** usa Bearer. **C** indica coincidencia observada en código y evidencia ejecutada donde se indica. **P** señala una desviación, una implementación incompleta o una prueba específica aún necesaria. La evidencia HTTP automatizada usa NestJS real con repositorios en memoria y gateway Ovenbird simulado. El health, las capacidades y el inventario Swagger también se consultaron en el servidor local. Para distinguir las pruebas históricas con PostgreSQL y Cloud, ver [registro de pruebas](AUDITORIA_CONSIGNA.md#pruebas-y-evidencias).
+
+| Regla global del acuerdo §5–7 | Contraste con la implementación | Estado |
+| --- | --- | --- |
+| Prefijo y JSON en inglés camelCase | `configureApp` fija el prefijo y los DTO expresan el formato. `/api/health`, Swagger y los 204 tienen el tratamiento propio de esas rutas. | C |
+| Bearer y aislamiento | `JwtAuthGuard` verifica firma y expiración. `SharingService.assertPermission` devuelve 404 `PET_NOT_FOUND` ante ausencia de acceso y 403 `FORBIDDEN_ROLE` cuando un rol vigente carece de facultades. | C |
+| CORS y entradas adicionales | `enableCors` admite orígenes configurables y expone `Retry-After` y correlación. `ValidationPipe` tiene `whitelist: true`, `forbidNonWhitelisted: false` y `transform: true`. HTTP prueba campos adicionales. | C |
+| Paginación | `PaginationQueryDTO` transforma a enteros positivos, usa `page=1&limit=20` y limita `limit` a 100. `meta.page`, `meta.limit`, `meta.total` son números enteros. El frontend de Dispositivos también debe funcionar si el backend omite `meta`. | C con límites de escala |
+| RFC 9457 | `ProblemDetailsExceptionFilter` devuelve `application/problem+json`. `type`, `title`, `detail` y `code` son strings, `status` es numérico y `errors?` contiene `{field: string, message: string}`. HTTP y unitarias prueban el formato. | C |
+| Traducción SDK | 404 `DEVICE_NOT_FOUND`, 422 `OVENBIRD_VALIDATION_ERROR`, 429 `OVENBIRD_RATE_LIMIT` con `Retry-After`, 502 `OVENBIRD_AUTH_ERROR`, 502/503 `OVENBIRD_UNAVAILABLE`, 503 si falta configuración. El filtro usa mensajes públicos saneados. Verificar errores no clasificados y campos de logs en un entorno de entrega. | C para clases acordadas |
+| Swagger | `/api/docs` y `/api/docs-json`. En vivo el JSON presentó las 14 operaciones base, las seis operaciones de variante y health. Las anotaciones describen principalmente respuestas de éxito. Faltan respuestas de error tipadas por operación y hay restricciones de DTO que merecen explicitarse. | P |
+| URL y orígenes | El cliente HTTP usa `NEXT_PUBLIC_API_URL` y el proxy local conserva `/api/v1`. `NEXT_PUBLIC_OVENBIRD_URL` se pasa al SDK. El tenant debe autorizar cada origen de prueba y despliegue. El mapa real histórico acredita el origen usado entonces. [Cliente HTTP](../frontend/lib/api.ts) | P para intercambio |
+
+### Modelos base y campos
+
+| Modelo y campo | Tipo y obligatoriedad | Implementación, prueba y observación |
+| --- | --- | --- |
+| `AuthToken.accessToken`, `tokenType`, `expiresIn` | string, literal `Bearer`, number en segundos. Requeridos. | `AuthService.buildAuthToken` y DTO de [Auth](../backend/src/auth/dto). El JWT se firma en backend. La integración HTTP toma el token de registro/login. |
+| `AuthToken.user?`, `refreshToken?` | `User` opcional y string opcional. | Se agrega `user`. El cliente dispone de `GET /auth/me`. La respuesta puede omitir el refresh token según acuerdo. |
+| `User.id`, `email`, `name`, `phone?` | Tres strings requeridos; teléfono string o null opcional. | `AuthService.toUserResponse`. UUID se serializa como string y teléfono ausente como null. El hash queda en persistencia. |
+| `Pet.id`, `name`, `species` | Strings. `name` y `species` requeridos al crear. Valores base `dog`, `cat`, `other`; el acuerdo pide aceptar strings. | `CreatePetDTO` los acepta con máximos 120/50. La UI propone valores comunes. `IsNotEmpty` valida antes del `trim` del servicio. Revisar blancos en ambos campos. |
+| `Pet.breed?`, `birthDate?`, `photoUrl?` | String o null opcionales. Fecha ISO 8601 o `YYYY-MM-DD`. | `toPetResponse` devuelve null por defecto. Validación de calendario/ISO con pruebas. Para fecha con hora, se conserva la cadena de entrada, de modo que el backend no normaliza todos los valores admitidos a `Z`. `photoUrl` tiene límite 2048 y se valida como string. |
+| `Pet.deviceId`, `createdAt`, `updatedAt`, `role?` | `deviceId` string o null; fechas string UTC. El rol es extensión con valores `owner`, `caregiver`, `viewer`. | El vínculo se modifica por su recurso dedicado. `toPetResponse` usa `toISOString` para fechas de auditoría. La prueba de navegador con backend base omite `role`. |
+| `Device.deviceId`, `name`, `productId`, `online`, `lastSeenAt`, `petId` | Strings de ID/nombre/producto, boolean, fecha UTC o null, ID o null. Para este producto se espera `ob.lora.unit`. | `DeviceService.toDeviceDto` conserva la forma. El servicio no limita `productId` al modelo autorizado al listar o vincular. Cloud actual listó un único dispositivo y coincide con el modelo. |
+| `Problem` y fechas de respuesta | `type/title/detail/code` strings, `status` number y `errors?`. Fechas absolutas UTC. | `ProblemException` y filtro común. Emparejamiento, embebido, permisos y comandos convierten fecha absoluta a ISO UTC. El caso `birthDate` se trata arriba. |
+
+### Correspondencia de las 14 operaciones comunes
+
+| ID y operación | Contrato de solicitud y resultado | Código, errores y evidencia | Estado |
+| --- | --- | --- | --- |
+| REST-01 `POST /auth/register`, pública | `{email, password, name, phone?}`. Password mínimo 8. 201 `AuthToken`. | `AuthController.register`, `RegisterDTO`, `AuthService.register`. 400 `VALIDATION_ERROR`, 409 `EMAIL_ALREADY_EXISTS`. Tiene límites 128 de password y 40 de teléfono. Dos altas concurrentes pueden derivar en 409 `CONFLICT` genérico por la unicidad SQL. | P en conflicto concurrente |
+| REST-02 `POST /auth/login`, pública | `{email: string, password: string}`. 200 `AuthToken`. | `AuthService.login` y `LoginDTO`. 400 por entrada inválida, 401 `INVALID_CREDENTIALS` por datos incorrectos o usuario inactivo. Probado con unitarias e integración. | C |
+| REST-03 `GET /auth/me`, B | Sin cuerpo. 200 `User`. | `getProfile` consulta usuario activo, 401 si falta Bearer válido o usuario disponible. | C |
+| REST-04 `GET /pets`, B | `page?`, `limit?`. 200 `{data: Pet[], meta}`. | `PetService.findAccessibleByUser`, `TypeOrmPetRepository.findAccessibleByUser`. 401, 400 validación. Incluye propias y compartidas vigentes con `role`. Orden determinista por creación e ID. Conteo y filas pueden reflejar momentos distintos. | C con límite de consistencia |
+| REST-05 `POST /pets`, B | `{name, species, breed?, birthDate?, photoUrl?}`. 201 `Pet`. | `CreatePetDTO`, `PetService.create`. 400 y 401. Vínculo inicial null. CRUD y fechas válidas/inválidas cubiertas. Revisar cadenas de solo espacios y política de URL de foto. | P en validación |
+| REST-06 `GET /pets/{petId}`, B | ID string, sin cuerpo. 200 `Pet`. | `findByIdForUser` exige acceso vigente. 401 y 404 `PET_NOT_FOUND` para ID ausente/ajeno/sin permiso. Acceso directo vigente y sin permiso cubierto en navegador. | C |
+| REST-07 `PATCH /pets/{petId}`, B | Campos editables parciales del alta. 200 `Pet`. | `UpdatePetDTO`, `PetService.update`. 400, 401, 404 y 403 `FORBIDDEN_ROLE` para invitado. La prueba aislada confirmó que `IsOptional` deja pasar null para `name` y `species`. El servicio llama `trim()`, por lo que ese camino puede responder 500 antes de persistir. | P |
+| REST-08 `DELETE /pets/{petId}`, B | Sin cuerpo. 204 sin contenido. | `PetService.delete` y `unlinkAndDelete` limpian el vínculo y borran dentro de una transacción. FK elimina permisos asociados. 401, 404 y 403 de rol. Cubierto por HTTP y repositorio simulado. | C |
+| REST-09 `POST /pairing-codes`, B | `{label?: string}`, máximo local 120. 201 `{code: string, expiresAt: string}`. | `DeviceService.createPairingCode` invoca SDK y registra ventana. 401, 502/503 y mapeo SDK común. HTTP simulado. El canje BLE/aplicación y la emisión en Cloud seguidos de persistencia requieren evidencia de extremo a extremo. | P |
+| REST-10 `GET /devices`, B | `page?`, `limit?`. 200 `{data: Device[], meta?}`. | `listUserDevices` filtra los vinculados al dueño y libres por ventana propia vigente. 401, 502/503 y mapeo común. Usa creación de dispositivo y 30 s de tolerancia anterior al registro. Dos ventanas solapadas pueden atribuir un dispositivo a más de una cuenta. | P |
+| REST-11 `PUT /pets/{petId}/device`, B | `{deviceId: string}`, máximo local 128. 200 `Pet`. | `linkToPet` owner, 400/401, 403 rol, 404 mascota/dispositivo, 409 `DEVICE_ALREADY_LINKED` o `PET_ALREADY_HAS_DEVICE`. Mismo ID devuelve 200. Dos escrituras en paralelo requieren prueba SQL y actualización condicional. | P |
+| REST-12 `DELETE /pets/{petId}/device`, B | Sin cuerpo. 204. | `unlinkFromPet`. 401, 404 `PET_NOT_FOUND`, 403 rol. Repetición sin vínculo admite 204. Una orden/token de Cloud previamente aceptado tiene su propio ciclo de vida. | C |
+| REST-13 `POST /embed-token`, B | `{deviceIds?: string[], petId?: string, ttlS?: number}`. 200 `{token: string, expiresAt: string}`. | `issueEmbedToken`. 401, 403 `FORBIDDEN_DEVICE`, 409 `NO_LINKED_DEVICES`, 404 por `petId` sin acceso, 400 al validar, 502 por vencimiento inválido y errores SDK. HTTP simulado y Cloud histórico. Ver alcance, latencia y revocación abajo. | C en la forma, P en seguridad integral |
+| REST-14 `GET /capabilities`, pública | 200 `{apiVersion: "1", variants: string[]}`. | `CapabilitiesController` anuncia solo `sharing-roles`. Confirmado en vivo. El consumo frontend con 404 y variante ajena se simuló. | C |
+
+Fuentes de implementación por dominio. [Auth](../backend/src/auth/auth.service.ts), [mascotas](../backend/src/pets/pet.service.ts), [repositorio de mascotas](../backend/src/pets/repositories/typeorm-pet.repository.ts), [dispositivos](../backend/src/devices/device.service.ts), [adaptador Cloud](../backend/src/ovenbird/ovenbird-sdk.adapter.ts), [filtro RFC 9457](../backend/src/common/filters/problem-details.filter.ts), [integración HTTP](../backend/src/api-contract.spec.ts).
+
+### Extensión `sharing-roles`
+
+| Operación B y rol permitido | Solicitud y respuesta | Error y límite |
+| --- | --- | --- |
+| `GET /pets/shared`, usuario autenticado | Paginada. 200, `data[]` extiende cada `Pet` con `shareId: string`, `expiresAt: string/null`, `ownerName?` y `ownerEmail?` strings. | 401 y 400 de paginación. La consulta excluye revocados y vencidos, carga todos los activos del destinatario antes de paginar. |
+| `GET /pets/{petId}/shares`, owner | 200, arreglo de `{id, petId, userId, userEmail, userName?, role, expiresAt, createdAt}`. IDs, email y nombre son strings, rol cuidador/observador, expiración nullable. | 401, 404 mascota, 403 rol. Incluye los vencidos que siguen sin revocar para su administración. |
+| `POST /pets/{petId}/shares`, owner | `{targetEmail?: string, targetUserId?: string, role: caregiver/viewer, expiresAt?: string/null}`. Se exige destinatario y, si se dan ambos, coincidencia. 201 del modelo anterior. | 400 `VALIDATION_ERROR`, `INVALID_EXPIRATION`, `CANNOT_SHARE_WITH_OWNER`, 401, 403, 404 mascota/usuario, 409 `SHARE_ALREADY_EXISTS`. Carrera SQL puede dar 409 genérico. La rama con ambos selectores requiere comprobar estado activo del destinatario. |
+| `PATCH /pets/{petId}/shares/{shareId}`, owner | `{role?: caregiver/viewer, expiresAt?: string/null}`. 200 del modelo anterior. Omitido conserva la fecha; null la quita. | 400, 401, 403, 404 `PET_NOT_FOUND` o `SHARE_NOT_FOUND`. La actualización concurrente con revocación merece atención prioritaria. |
+| `DELETE /pets/{petId}/shares/{shareId}`, owner | Sin cuerpo. 204. Marca `revoked` y `revokedAt`. | 401, 403, 404 mascota/permiso, también si ya estaba revocado. Detiene nuevas autorizaciones backend. |
+| `POST /pets/{petId}/commands`, owner/caregiver | `{command: find_me/report_interval_s, value: integer, ttlS?: integer}`. Rangos 0–60 y 5–3600, TTL 10–3600. 202 `{commandId, petId, deviceId, command, value, status, createdAt, expiresAt}`, IDs y estado strings y fechas UTC. | 400 por validación, 401, 403 rol, 404 mascota y 409 `PET_WITHOUT_DEVICE`, más errores del SDK. 202 acredita aceptación remota. La confirmación del collar físico queda pendiente. |
+
+Las seis operaciones llevan `x-variant: sharing-roles`. Con backend base el cliente evita peticiones propias de la variante. Un caso con capacidades 404 y otro con otro identificador pasaron con respuestas simuladas. La compatibilidad comprobada se limita a esos escenarios y al contrato del Grupo 6. Falta combinar ambos sentidos con otro grupo, configurar el origen y probar mapa y emparejamiento. [Frontend](FRONTEND.md), [extensión](contracts/README.md), [controlador de permisos](../backend/src/sharing/sharing.controller.ts), [DTO de comandos](../backend/src/devices/dto/send-command.dto.ts).
+
+### Alcance y vigencia del embebido
+
+- `deviceIds` explícito acepta hasta 50 entradas, deduplica y rechaza toda la solicitud si alguna excede el permiso. `petId` restringe al dispositivo de esa mascota y cruza ambos filtros si se enviaron juntos. Un arreglo vacío actúa como omisión. Sin selector se toman hasta 50 IDs accesibles. Falta un orden definido para ese recorte y una prueba con más de 50 vínculos.
+- TTL de aplicación por omisión 900 s, admitido 30–3600 s. Un dispositivo compartido limita todo el JWT a 60 s y al primer vencimiento. Se reserva un segundo cuando es posible y se revalidan vínculos, accesos y expiración firmada antes de entregar. Respuestas 200 con `Cache-Control: no-store`. Los valores 30/60 son política local y Ovenbird publica 1–3600 s. El dueño conserva lo pedido. [API de Ovenbird](https://iotplatform.ovenbirdconsulting.com.ar/plataforma/api)
+- Históricamente se verificó en Cloud una lectura con un token ya entregado luego de revocar y un 401 después de expirar. Un SSE quedó abierto 19 s más con dos comentarios de mantenimiento y cero eventos de datos. No hubo evidencia de entrega de telemetría posterior al `exp`, ni evidencia de corte inmediato. El OpenAPI publicado permite emitir y consumir tokens, sin documentar una revocación individual. [Prueba histórica](../backend/docs/verificacion-tokens-ovenbird.md), [OpenAPI Cloud](https://iotplatform.ovenbirdconsulting.com.ar/openapi.json).
+- El contrato del Grupo 6 describe esa limitación. La consigna pide limitar el acceso a lo otorgado y carece de un umbral explícito de revocación estricta. La conformidad integral de ese requisito queda **PARCIAL** hasta aclarar la semántica con la cátedra y comprobar telemetría efectiva en un flujo ya abierto. Hoy la interfaz cooperativa cierra el flujo al revalidar y el backend rechaza nuevas emisiones cuando el permiso se perdió.
+
+## Interfaz 1 · Collar y unidad, LoRa y RadioSim
+
+El repositorio contiene configuración PlatformIO para Nano y Wemos y diagramas Wokwi de placa sola. En ambos `main.cpp` solo se inicia Serial a 115200, se imprime un mensaje y se espera. **Las implementaciones de protocolo de esta rama están INCUMPLIDAS**. Un puerto con esa velocidad y mensajes de texto acredita únicamente el arranque. [Collar](../firmware/collar/src/main.cpp), [unidad](../firmware/unit/src/main.cpp), [zona compartida](../firmware/shared/README.md).
+
+| ID y sección del acuerdo | Obligación verificable | Evidencia y prueba para cerrar |
+| --- | --- | --- |
+| LORA-01 · §1 | 433.175 MHz, BW 125 kHz, SF7, CR 4/5, sync 0x12, TX 14 dBm, preámbulo 8 y CRC físico habilitado. | Sin configuración de radio. Verificar parámetros y enlace en ambas placas. |
+| LORA-02 · §1 | `RadioSim` 115200 8N1, bytes crudos, busca `AA 55`, lee LEN en byte 4, acepta 12–64 y en CRC erróneo descarta el primer 0xAA y resincroniza. | Sin interfaz de transporte. Enfrentar ruido, bytes parciales y dos tramas contiguas con simulación. |
+| LORA-03 · §2–3.1 | Big-endian, cabecera SYNC 0–1, VER=1 en 2, TYPE en 3, LEN en 4, DEV_ID u16 en 5–6 y cuerpo desde 7. `DEV_ID` se configura con el grupo en el byte alto y el número de collar en el bajo. Sin broadcast. | Sin encoder/decoder. Probar longitudes, ID ajeno y mezcla entre grupos por configuración. |
+| LORA-04 · §2–3.1 | Orden de descarte SYNC, VER, LEN, CRC, TYPE, DEV_ID, largos/TLV/PLEN. CRC-16/CCITT-FALSE, polinomio 0x1021, inicio 0xFFFF, sin reflexión/XOR final, bytes 2 a LEN−3. | Ejecutar vector conocido `123456789 → 0x29B1` y ocho tramas documentadas con implementaciones de ambos equipos. |
+| LORA-05 · §3.2 | Tipo 0x01, 23 bytes mínimos. SEQ u16 en 7; flags FIX 0/1/2, escucha, ahorro y reinicio, reservados cero, en 9; LAT y LON i32 ×10⁶ en 10 y 14; BAT en 18, 255 desconocida; FIX_AGE u16 en 19, 65535 desconocido/saturado. | Sin NMEA ni publicación. Probar con fix 3D, sin fix, reinicio y vuelta de secuencia. El NMEA queda en el collar. |
+| LORA-06 · §3.2 | TLV `T/L/V` desde byte 21. Saltar TLV desconocido. FW_VERSION 0x01 de tres bytes en reinicios iniciales y respuesta de telemetría solicitada. GPS_QUALITY 0x20 y extensiones de grupo según acuerdo. | Pruebas de límites y salto, más TLV de firmware con las tres primeras tramas de reinicio. La variante del Grupo 6 no agrega payload propio. |
+| LORA-07 · §3.3–3.4 | Comando 0x02, `LEN = 12 + PLEN`, CMD_ID/CMD_CODE/PLEN en 7/8/9, parámetros desde 10. ACK 0x03 fijo 12 con ID/código/resultado 0 OK, 1 no soportado, 2 inválido, 3 fallo. | Sin codec ni ACK. Verificar serialización y correlación. |
+| LORA-08 · §3.5 | `SET_INTERVAL` LoRa 0x01 u16 5–3600, `FIND_ME` 0x02 u8 0–60 con apagado local y ACK al iniciar, `REQUEST_TELEMETRY` 0x03 sin parámetros, ACK y telemetría inmediata. | Sin actuadores ni flujo de comandos. Probar rangos, apagado y respuesta inmediata. |
+| LORA-09 · §4.1–2 | Escucha continua con envío inmediato y hasta tres reintentos espaciados 1 s, mismo ID. Modo ventana RX 500 ms, extensión por comando, cola de al menos cuatro y envío dentro de 100 ms tras telemetría. Repetir ACK sin reejecutar. | Medir red y actuador bajo comando repetido, ACK perdido y enlace intermitente. |
+| LORA-10 · §4.3–5 | Deduplicar los últimos cuatro SEQ válidos, limpiar en reinicio, usar contador BLE propio y marcar online con trama válida. Offline con `max(2×I+30 s,60 s)` y defaults 60/360 s si se desconoce I. | Sin estado de enlace. Inyectar reinicio, duplicados y pérdida prolongada y comparar lo que ve la aplicación. |
+
+Se verificaron directamente los vectores del acuerdo con un cálculo independiente. El CRC de `123456789` fue `0x29B1`. Las ocho tramas concordaron en LEN y CRC. Este resultado valida la coherencia de las referencias del acuerdo y deja pendiente la prueba con cada implementación de firmware.
+
+## Interfaz 1b · Unidad y Ovenbird Smart por BLE
+
+La especificación de grupos resume las funciones `INFO/STATUS/CMD/ACK`. El perfil publicado por la plataforma desglosa la identidad en cuatro características e incluye `LOCATION` separada. El hardware debe validarse contra las UUID y vectores del perfil oficial. Los opcodes, resultados y escalas BLE tienen correspondencias explícitas con LoRa. [Perfil BLE v1](https://iotplatform.ovenbirdconsulting.com.ar/plataforma/ble), [vectores BLE](https://iotplatform.ovenbirdconsulting.com.ar/descargas/ble-test-vectors.json), [cabecera de referencia](https://iotplatform.ovenbirdconsulting.com.ar/descargas/ble_profile.h).
+
+| ID | Perfil y dato esperado | Estado en esta rama y verificación |
+| --- | --- | --- |
+| BLE-01 | Unidad periférica, app central. Servicio `6f76656e-6269-7264-0001-000000000000`. Nombre `OB-` + cuatro hex finales del UID, UUID anunciado, intervalo 100–500 ms, un central. | INCUMPLIDO. Validar publicidad, conexión y continuidad LoRa sin teléfono físico. |
+| BLE-02 | Mismo prefijo/sufijo de UUID. `0002` producto `ob.lora.unit` UTF-8, `0003` UID 6 bytes, `0004` versión u8 = 1, `0005` firmware UTF-8 hasta 16 bytes. Lectura. | INCUMPLIDO. Leer las cuatro características y confirmar identidad única. |
+| BLE-03 | `0010 LOCATION` 16 bytes read/notify LE. i32 lat/lon ×10⁷ en 0/4, u16 HDOP×100 en 8 (0xFFFF desconocido), fix 0/2/3 en 10, reservado 0 en 11, timestamp uint32 UTC en 12. Sin fix coordenadas 0. | INCUMPLIDO. Verificar conversión desde LoRa big-endian y fix 0/1/2. Probar mapa sin punto para fix inexistente. |
+| BLE-04 | `0011 STATUS` 8 bytes read/notify LE. Batería u8 en 0 (255 desconocido), RSSI/SNR i8 en 1/2, flags bit 0 online en 3, SEQ u16 en 4, AGE u16 saturado en 6. | INCUMPLIDO. Probar vectores, secuencia propia, batería desconocida y cambio de conectividad. |
+| BLE-05 | `0020 COMMAND` write 5 bytes LE, ID u16, opcode u8 1 `find_me` / 2 `set_interval` y arg u16. `0021 COMMAND_ACK` notify 3 bytes, ID u16 y estado 0 ok, 1 ocupado, 2 no soportado, 3 sin respuesta. | INCUMPLIDO. Probar traducción de opcode/resultado y ACK correlacionado entre ambos protocolos. |
+| BLE-06 | Tras conexión, lecturas y subscripciones a LOCATION, STATUS y ACK. Entrega del último valor, app canjea por identidad de puente y reporta vía HTTPS. DPs Cloud `location`, `battery_pct`, `link_rssi_dbm`, `link_snr_db`, `collar_online`, `fw_version`; escritura `find_me`, `report_interval_s`. | INCUMPLIDO en el puente de esta rama. El dispositivo virtual prueba la parte Cloud hacia la web. Comparar en placa los DPs y su frescura al perder/reconectar el teléfono. |
+
+Se descargó el JSON oficial y se decodificó con lecturas little-endian independientes. Los campos de los seis casos coincidieron: posición válida, posición sin fix, estado habitual, valores límite, comando de aviso y ACK. Los vectores descargables siguen pendientes de ejecución sobre la unidad y la app. [Vectores de Ovenbird](https://iotplatform.ovenbirdconsulting.com.ar/descargas/ble-test-vectors.json).
+
+### Estado de las pruebas cruzadas
+
+| Combinación | Evidencia actual | Cierre |
+| --- | --- | --- |
+| Collar G6 ↔ unidad de otro grupo y sentido inverso | Sin firmware funcional en esta rama, sin ejecutar. | Registrar grupos, revisiones, medio, `DEV_ID`, tramas, comandos y ACK observados. |
+| Frontend G6 ↔ backend de otro grupo | Pruebas con respuestas simuladas sin capacidades o variante ajena. | Ejecutar con un backend activo de otro grupo cambiando URL y origen. |
+| Frontend ajeno ↔ backend G6 | Supertest verifica contratos propios, incluido campo extra. | Ejecutar login, CRUD propio, emparejamiento, mapa y fallback de permisos desde frontend ajeno. |
+| Unidad G6 ↔ Ovenbird Smart físico | Cloud respondió a lecturas del collar virtual. | Probar BLE, APK, canje y telemetría de una placa real hasta el mapa y un comando en sentido inverso. |
+

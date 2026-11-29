@@ -1,8 +1,16 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useId, useState } from 'react';
 import { api, ApiError, json, message, resourceId } from '../lib/api';
 import { Pet } from '../lib/types';
 import { useSession } from '../lib/session';
 import { Modal, Notice } from './ui';
+
+const petFieldLabels: Record<string, string> = {
+  name: 'Nombre',
+  species: 'Especie',
+  breed: 'Raza',
+  birthDate: 'Nacimiento',
+  photoUrl: 'URL de la foto',
+};
 
 export function PetForm({
   pet,
@@ -18,6 +26,16 @@ export function PetForm({
   const [fields, setFields] = useState<{ field: string; message: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
+  const fieldId = useId();
+  const photoHintId = `${fieldId}-photo-hint`;
+  const fieldState = (name: string, hintId?: string) => {
+    const index = fields.findIndex(({ field }) => field === name);
+    const errorId = index < 0 ? undefined : `${fieldId}-error-${index}`;
+    return {
+      'aria-invalid': errorId ? true : undefined,
+      'aria-describedby': [hintId, errorId].filter(Boolean).join(' ') || undefined,
+    };
+  };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -68,18 +86,19 @@ export function PetForm({
       {fields.length > 0 && (
         <ul className="field-errors">
           {fields.map((field, index) => (
-            <li key={index}>
-              {field.field}: {field.message}
+            <li key={index} id={`${fieldId}-error-${index}`}>
+              {petFieldLabels[field.field] || field.field}: {field.message}
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={submit} className="form-stack">
+      <form onSubmit={submit} className="form-stack" aria-busy={busy}>
         <fieldset disabled={busy || uncertain}>
           <label>
             Nombre
             <input
               name="name"
+              {...fieldState('name')}
               required
               maxLength={120}
               defaultValue={pet?.name}
@@ -88,7 +107,7 @@ export function PetForm({
           </label>
           <label>
             Especie
-            <select name="species" defaultValue={pet?.species || 'dog'}>
+            <select name="species" {...fieldState('species')} defaultValue={pet?.species || 'dog'}>
               <option value="dog">Perro</option>
               <option value="cat">Gato</option>
               <option value="other">Otra especie</option>
@@ -100,31 +119,35 @@ export function PetForm({
           <div className="form-row">
             <label>
               Raza <span className="optional">(opcional)</span>
-              <input name="breed" maxLength={120} defaultValue={pet?.breed || ''} />
+              <input name="breed" {...fieldState('breed')} maxLength={120} defaultValue={pet?.breed || ''} />
             </label>
             <label>
               Nacimiento <span className="optional">(opcional)</span>
               <input
                 name="birthDate"
+                {...fieldState('birthDate')}
                 type="date"
                 defaultValue={pet?.birthDate?.slice(0, 10) || ''}
               />
             </label>
           </div>
-          <label>
-            URL de la foto <span className="optional">(opcional)</span>
-            <input
-              name="photoUrl"
-              type="url"
-              pattern="https?://.*"
-              maxLength={2048}
-              defaultValue={pet?.photoUrl?.startsWith('http') ? pet.photoUrl : ''}
-              placeholder="https://…"
-            />
-            <span className="field-hint">
+          <div className="form-field">
+            <label>
+              URL de la foto <span className="optional">(opcional)</span>
+              <input
+                name="photoUrl"
+                {...fieldState('photoUrl', photoHintId)}
+                type="url"
+                pattern="https?://.*"
+                maxLength={2048}
+                defaultValue={pet?.photoUrl?.startsWith('http') ? pet.photoUrl : ''}
+                placeholder="https://…"
+              />
+            </label>
+            <p className="field-hint" id={photoHintId}>
               Un enlace público a una imagen. Una foto recortada luce mejor sobre el círculo.
-            </span>
-          </label>
+            </p>
+          </div>
         </fieldset>
         <div className="modal-actions">
           <button className="button secondary" type="button" disabled={busy} onClick={onClose}>

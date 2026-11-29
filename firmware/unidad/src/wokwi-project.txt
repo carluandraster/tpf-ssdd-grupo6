@@ -1,0 +1,15 @@
+Downloaded from https://wokwi.com/projects/482044589963015169
+
+Simulate this project on https://wokwi.com
+
+RadioSim entre los dos proyectos:
+1. Abrir cada carpeta (collar y unidad) en una ventana separada de VS Code.
+2. Compilar y arrancar el simulador Wokwi en ambas carpetas.
+3. Desde la raíz de unidad, instalar el puente:
+   python3 -m pip install -r radiosim-requirements.txt
+4. Desde la raíz de unidad, ejecutar:
+   python3 radiosim_bridge.py
+
+El puente intercambia bytes binarios por los puertos RFC2217 4000 (collar)
+y 4001 (unidad), e informa las tramas con CRC válido. La unidad envía
+REQUEST_TELEMETRY y luego FIND_ME de prueba al collar.

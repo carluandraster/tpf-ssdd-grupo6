@@ -1,5 +1,5 @@
 [wokwi]
 version = 1
-firmware = '.pio/build/nanoatmega328/firmware.hex'
-elf = '.pio/build/nanoatmega328/firmware.elf'
-
+firmware = '.pio/build/nano_wokwi/firmware.hex'
+elf = '.pio/build/nano_wokwi/firmware.elf'
+rfc2217ServerPort = 4000

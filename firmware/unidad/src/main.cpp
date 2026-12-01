@@ -85,11 +85,6 @@ void setup() {
 
     // 3. Inicializar cola de comandos FIFO
     queue_init();
-#if defined(WOKWI_SIMULATION)
-    queue_push(next_cmd_id++, CMD_REQ_TELEMETRY, nullptr, 0);
-    uint8_t demo_find_me_duration = 5;
-    queue_push(next_cmd_id++, CMD_FIND_ME, &demo_find_me_duration, 1);
-#endif
 
     // 4. Inicializar servidor BLE (Perfil Ovenbird v1)
     // Dejar que FreeRTOS procese las tareas pendientes antes de iniciar el controlador BT.

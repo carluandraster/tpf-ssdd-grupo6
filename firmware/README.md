@@ -55,3 +55,23 @@ mientras pruebas la comunicación. Para detenerlo, pulsa `Ctrl+C`.
 
 Si los simuladores o el puente no logran conectarse, comprueba que ambos
 diagramas sigan ejecutándose y que los puertos `4000` y `4001` estén libres.
+
+## Inyectar comandos en la unidad simulada
+
+En la compilación `esp32dev_wokwi`, BLE real se reemplaza por una conexión TCP
+saliente desde la unidad a `host.wokwi.internal:4002`. Para enviar comandos,
+el script Python debe escuchar en el puerto TCP `4002` del host; la unidad se
+conecta automáticamente cuando la red simulada `Wokwi-GUEST` está disponible.
+Este canal está separado del UART RFC2217 de RadioSim (`4001`), por lo que no
+interfiere con el tráfico entre la unidad y el collar.
+
+Cada comando se envía como bytes binarios en el formato
+`[cmd_code][param_len][params...]`, sin separadores ni terminadores. `param_len`
+debe estar entre `0` y `8`:
+
+- `SET_INTERVAL` (`cmd_code = 0x01`): dos bytes para el intervalo en segundos,
+  en big-endian; por ejemplo, `00 0F` para 15 segundos.
+- `FIND_ME` (`cmd_code = 0x02`): un byte con la duración en segundos.
+
+El comando se convierte al mismo `BleCommand` utilizado por el transporte BLE
+real y sigue el flujo normal de la cola y del envío por RadioSim.

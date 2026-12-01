@@ -1,7 +1,86 @@
 #include "ble_service.h"
 #if defined(WOKWI_SIMULATION)
 
+#include <WiFi.h>
+
+static const char *COMMAND_BRIDGE_HOST = "host.wokwi.internal";
+static const uint16_t COMMAND_BRIDGE_PORT = 4002;
+static const unsigned long COMMAND_RECONNECT_INTERVAL_MS = 1000;
+
+static WiFiClient command_client;
+static BleCommand incoming_command = {};
+static BleCommand parsing_command = {};
+static uint8_t parsing_stage = 0;
+static uint8_t params_read = 0;
+static bool command_ready = false;
+static unsigned long last_connect_attempt_ms = 0;
+static bool connect_attempted = false;
+
+static void reset_command_parser() {
+    parsing_command = {};
+    parsing_stage = 0;
+    params_read = 0;
+}
+
+static void finish_parsed_command() {
+    parsing_command.available = true;
+    incoming_command = parsing_command;
+    command_ready = true;
+    reset_command_parser();
+}
+
+static void poll_command_bridge() {
+    if (command_ready) return;
+
+    if (WiFi.status() != WL_CONNECTED) return;
+
+    if (!command_client.connected()) {
+        command_client.stop();
+        reset_command_parser();
+        unsigned long now = millis();
+        if (connect_attempted &&
+            now - last_connect_attempt_ms < COMMAND_RECONNECT_INTERVAL_MS) {
+            return;
+        }
+
+        connect_attempted = true;
+        last_connect_attempt_ms = now;
+        if (!command_client.connect(
+                COMMAND_BRIDGE_HOST, COMMAND_BRIDGE_PORT, 250)) {
+            return;
+        }
+    }
+
+    while (!command_ready && command_client.available() > 0) {
+        uint8_t value = (uint8_t)command_client.read();
+        if (parsing_stage == 0) {
+            parsing_command.cmd_code = value;
+            parsing_stage = 1;
+        } else if (parsing_stage == 1) {
+            if (value > sizeof(parsing_command.params)) {
+                reset_command_parser();
+                command_client.stop();
+                return;
+            }
+
+            parsing_command.param_len = value;
+            if (value == 0) {
+                finish_parsed_command();
+            } else {
+                parsing_stage = 2;
+            }
+        } else {
+            parsing_command.params[params_read++] = value;
+            if (params_read == parsing_command.param_len) {
+                finish_parsed_command();
+            }
+        }
+    }
+}
+
 void ble_service_init() {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin("Wokwi-GUEST", "");
 }
 
 void ble_service_update_status(
@@ -19,16 +98,24 @@ void ble_service_update_status(
 }
 
 bool ble_service_has_command() {
-    return false;
+    poll_command_bridge();
+    return command_ready;
 }
 
 BleCommand ble_service_pop_command() {
-    BleCommand command = {};
+    poll_command_bridge();
+    if (!command_ready) {
+        return {};
+    }
+
+    BleCommand command = incoming_command;
+    incoming_command = {};
+    command_ready = false;
     return command;
 }
 
 bool ble_service_is_client_connected() {
-    return false;
+    return command_client.connected();
 }
 
 #else
